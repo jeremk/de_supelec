@@ -169,9 +169,9 @@ export class Room {
     }
     if (!s.slots[2]) giveWeapon(s, p.team === T ? 'glock' : 'usp');
     s.origin = spot.origin;
-    s.weapon = bestWeapon(s);
+    deploy(s, bestWeapon(s)); // also resets the accuracy
     s.lastWeapon = s.slots[2] ? s.slots[2].id : 'knife';
-    s.deployEnd = 0;
+    s.deployEnd = 0; // ready at once
     p.sim = s;
     if (!(keepWeapons && p.alive)) { p.armor = 0; p.helmet = false; p.defuser = false; }
     p.alive = true;

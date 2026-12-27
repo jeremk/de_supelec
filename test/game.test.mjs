@@ -173,6 +173,34 @@ test('hit registration: headshots kill, rewards are paid, round ends by eliminat
   assert.ok([...room.items.values()].some((it) => it.item.id === 'usp'));
 });
 
+test('the first pistol shot is as accurate after spawning as after drawing the gun', () => {
+  const { room, a, b } = liveRoom();
+  const firstShot = (sim) => {
+    const s = cloneSimState(sim);
+    const ctx = { world: room.world, boxes: [], frozen: false, seed: 1, inBombTarget: () => false, bomb: null };
+    for (let seq = 1; seq < 200; seq++) { // stands still, then clicks once the gun is ready
+      const fire = simulateCmd(s, { seq, buttons: seq > 100 ? BTN.ATTACK : 0, pitch: 0, yaw: 0, slot: 0 }, ctx).find((e) => e.type === 'fire');
+      if (fire) return { weapon: fire.weapon, spread: fire.spread };
+    }
+    return null;
+  };
+  const drawn = (sim) => { const s = cloneSimState(sim); deploy(s, 'knife'); deploy(s, s.slots[2].id); return s; };
+  const check = (p, weapon) => {
+    const shot = firstShot(p.sim);
+    assert.equal(shot.weapon, weapon);
+    assert.deepEqual(shot, firstShot(drawn(p.sim)));
+    assert.ok(shot.spread < 0.015, `${weapon}: spread ${shot.spread}`);
+    assert.equal(p.sim.deployEnd, 0, 'the gun is ready right after spawning');
+  };
+  check(a, 'glock');
+  check(b, 'usp');
+  // a survivor keeps their pistol for the next round, whatever state they left it in
+  giveWeapon(a.sim, 'deagle'); deploy(a.sim, 'deagle');
+  a.sim.accuracy = 0.55;
+  room.startRound();
+  check(a, 'deagle');
+});
+
 test('friendly fire is off and armor absorbs damage', () => {
   const room = new Room('TEST3', bsp);
   const a = room.addPlayer(fakeWs(), 'A');
