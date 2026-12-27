@@ -1,5 +1,5 @@
 // Materials of the real campus (Gif-sur-Yvette, around 2010), redrawn procedurally from reference footage:
-// stone-strip floor, metal slat ceiling, red wall panels, brown wood panelling, sports floor.
+// stone-strip floor, metal slat ceiling, coloured wall panels, brown wood panelling, sports floor, dark corridor floor.
 // Each one yields tileable albedo, normal and roughness maps. Nothing here is copied from a photo or a video.
 
 import * as THREE from '/vendor/three.module.js';
@@ -71,6 +71,18 @@ const RECIPES = {
   },
   // Laminated wall panels with thin vertical joints.
   redPanel() { return panel([182, 66, 30], 31, 2, 0.35, 0.05); },
+  olivePanel() { return panel([150, 138, 66], 33, 2, 0.35, 0.06); },
+  ochrePanel() { return panel([206, 118, 36], 35, 2, 0.35, 0.05); },
+  // Dark polished floor of the teaching corridors, in large tiles with barely visible joints.
+  darkFloor() {
+    const n = 4, tone = Array.from({ length: n * n }, rng(61)), wear = noise(63, 3, 3, 4), speck = noise(65, 96, 96, 2);
+    return (u, v) => {
+      const x = u * n, y = v * n, i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+      const joint = clamp01(Math.min(fx, 1 - fx, fy, 1 - fy) * N / n / 1.2);
+      const t = (0.9 + tone[j * n + i] * 0.12 + (wear(u, v) - 0.5) * 0.25 + (speck(u, v) - 0.5) * 0.2) * mix(0.75, 1, joint);
+      return [80 * t, 79 * t, 76 * t, 0.8 + joint * 0.2, 0.08 + wear(u, v) * 0.2];
+    };
+  },
   // Brown veneer: gym cladding and classroom doors.
   woodPanel() {
     const n = 2, fig = noise(41, 28, 2, 4), fine = noise(43, 128, 6, 2), tone = [0.96, 1.05];
@@ -86,7 +98,7 @@ const RECIPES = {
     const wear = noise(51, 3, 3, 4), speck = noise(53, 128, 128, 1);
     return (u, v) => {
       const t = 0.9 + (wear(u, v) - 0.5) * 0.24 + (speck(u, v) - 0.5) * 0.14;
-      return [158 * t, 116 * t, 128 * t, 0.5 + speck(u, v) * 0.03, 0.5 + (wear(u, v) - 0.5) * 0.25];
+      return [186 * t, 113 * t, 92 * t, 0.5 + speck(u, v) * 0.03, 0.3 + (wear(u, v) - 0.5) * 0.25];
     };
   },
 };
@@ -94,9 +106,9 @@ const RECIPES = {
 function panel(rgb, seed, n, rough, vary) {
   const mottled = noise(seed, 3, 3, 4), tone = Array.from({ length: n }, rng(seed + 1));
   return (u, v) => {
-    const x = u * n, i = Math.floor(x), f = x - i, joint = clamp01(Math.min(f, 1 - f) * N / n / 2.2);
-    const t = (1 - vary + tone[i] * vary * 2 + (mottled(u, v) - 0.5) * 0.08) * mix(0.3, 1, joint);
-    return [rgb[0] * t, rgb[1] * t, rgb[2] * t, joint, rough];
+    const x = u * n, i = Math.floor(x), f = x - i, joint = clamp01(Math.min(f, 1 - f) * N / n / 2 - 3);
+    const t = 1 - vary + tone[i] * vary * 2 + (mottled(u, v) - 0.5) * 0.08;
+    return [mix(58, rgb[0] * t, joint), mix(32, rgb[1] * t, joint), mix(20, rgb[2] * t, joint), joint, rough]; // brown strip in the joints
   };
 }
 

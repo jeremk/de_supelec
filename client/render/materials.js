@@ -6,18 +6,20 @@
 import * as THREE from '/vendor/three.module.js';
 import { isCampus, campusMaterial } from './campus.js';
 
+const PLINTH = { band: [-2, 4], bandColor: [0.2, 0.19, 0.17] }; // grey skirting board of the panelled walls
+
 export const PHOTO = {
   fifties_wall03: { id: 'PaintedPlaster017', size: 128, tint: [0.98, 0.92, 0.82], normal: 0.2, spec: 0.1 },
   generic99: { id: 'PaintedPlaster017', size: 128, tint: [0.95, 0.93, 0.88], normal: 0.2, spec: 0.1 },
   murblanc: { id: 'PaintedPlaster017', size: 128, tint: [1, 0.97, 0.9], normal: 0.2, spec: 0.1 },
-  murrouge: { id: 'redPanel', size: 96, tint: [1, 1, 1], normal: 1, spec: 0.5 },
-  murorange: { id: 'PaintedPlaster017', size: 128, tint: [1, 0.42, 0.11], normal: 0.25, spec: 0.3 },
-  murvert: { id: 'PaintedPlaster017', size: 128, tint: [0.3, 0.6, 0.24], normal: 0.25, spec: 0.3 },
+  murrouge: { id: 'redPanel', size: 96, tint: [1, 1, 1], normal: 1, spec: 0.5, ...PLINTH },
+  murorange: { id: 'ochrePanel', size: 96, tint: [1, 1, 1], normal: 1, spec: 0.5, ...PLINTH },
+  murvert: { id: 'olivePanel', size: 96, tint: [1, 1, 1], normal: 1, spec: 0.5, ...PLINTH },
   tnnl_crt1b: { id: 'stoneFloor', size: 128, tint: [1, 1, 1], normal: 0.5, spec: 0.8 },
   c1a1_flr2c: { id: 'stoneFloor', size: 128, tint: [1, 1, 1], normal: 0.5, spec: 0.8 },
   ikgrndte: { id: 'Tiles043', size: 128, tint: [0.9, 0.62, 0.45], normal: 1, spec: 0.25 },
   core_urban_027: { id: 'slatCeiling', size: 80, tint: [1, 1, 1], normal: 0.8, spec: 0.25 },
-  tk_fabricblu: { id: 'Carpet012', size: 64, tint: [1.5, 1.5, 1.6], normal: 1, spec: 0 },
+  tk_fabricblu: { id: 'darkFloor', size: 192, tint: [1, 1, 1], normal: 0.4, spec: 1.7 },
   cstrike_fj2dock: { id: 'WoodFloor051', size: 85, tint: [0.9, 0.85, 0.8], normal: 1, spec: 0.3 },
   c1a4_silo2b: { id: 'Concrete034', size: 128, tint: [0.9, 0.9, 0.88], normal: 1 },
   cstrike_ca2st: { id: 'Concrete034', size: 128, tint: [0.95, 0.92, 0.86], normal: 1 },
@@ -42,16 +44,30 @@ export const FLOOR_Z = 17, STOREY = 220;
 Object.assign(PHOTO.c3a2a_tnk1b, { band: [35, 42], bandColor: [0.5, 0.47, 0.38] }); // pale handrail of the blue walls
 
 // The gym reuses the building's generic wall and carpet textures: tell its surfaces apart by position.
-const GYM = { x0: -576, x1: 669, y0: 1100, y1: 3626 };
-const GYM_SURFACES = {
-  fifties_wall03: { id: 'woodPanel', size: 96, tint: [1.05, 1, 1], normal: 0.7, spec: 0.25, band: [118, STOREY], bandColor: [0.72, 0.64, 0.53] },
-  tk_fabricblu: { id: 'sportsFloor', size: 160, tint: [1, 1, 1], normal: 0.5, spec: 0.35, border: [GYM.x0 + 16, -GYM.y1 + 16, GYM.x1 - 16, -716 - 16], borderColor: [0.05, 0.16, 0.1] },
-};
+// Colours of the real gym: brick-red floor, pale walls, ochre goal panels and gallery fronts.
+export const GYM = { x0: -576, x1: 669, y0: 1100, y1: 3626, courtY0: 1148, courtY1: 3200, floor: 16 };
+const OCHRE = [0.6, 0.33, 0.035];
+const gallery = { band: [140, STOREY], bandColor: OCHRE };
+const GYM_SIDE = { key: 'gymSide', id: 'PaintedPlaster017', size: 128, tint: [0.98, 0.86, 0.74], normal: 0.2, spec: 0.1, ...gallery };
+const GYM_END = { key: 'gymEnd', id: 'woodPanel', size: 96, tint: [1.05, 1, 1], normal: 0.7, spec: 0.25, ...gallery };
+const GYM_OCHRE = { key: 'gymOchre', id: 'PaintedPlaster017', size: 128, tint: [0.95, 0.52, 0.055], normal: 0.2, spec: 0.15 };
+const GYM_FLOOR = { id: 'sportsFloor', size: 160, tint: [1, 1, 1], normal: 0.5, spec: 0.6 };
+
+function gymSurface(name, [x, y], top) {
+  if (x < GYM.x0 - 2 || x > GYM.x1 + 2 || y < GYM.y0 || y > GYM.y1 + 2) return null;
+  const end = Math.abs(y - GYM.courtY0) < 3 || Math.abs(y - GYM.courtY1) < 3;
+  const side = (Math.abs(x - GYM.x0) < 3 || Math.abs(x - GYM.x1) < 3) && y < GYM.courtY1 + 10;
+  const low = top < FLOOR_Z + STOREY + 2;
+  if (name === 'tk_fabricblu') return GYM_FLOOR;
+  if (name === 'enjoyblakmirror') return end ? GYM_OCHRE : null;
+  if (name === 'generic99') return (end && (low || (x > -170 && x < 245))) || (side && low) ? GYM_OCHRE : null;
+  if (name === 'fifties_wall03' && low) return end ? GYM_END : side || top < FLOOR_Z + STOREY - 8 ? GYM_SIDE : null;
+  return null;
+}
 
 // Material of a face: name is the base texture name, c its centre, top its highest point (game units).
 export function surfaceFor(name, c, top) {
-  const inGym = c[0] > GYM.x0 - 2 && c[0] < GYM.x1 + 2 && c[1] > GYM.y0 && c[1] < GYM.y1 + 2 && top < FLOOR_Z + STOREY - 8;
-  return (inGym && GYM_SURFACES[name]) || PHOTO[name];
+  return gymSurface(name, c, top) || PHOTO[name];
 }
 
 const loader = new THREE.TextureLoader();
