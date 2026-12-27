@@ -68,6 +68,19 @@ Node ≥ 22.15. Set the port with `PORT`. In production, set `NODE_ENV=productio
 
 GitHub Actions runs `npm test` on pull requests that are ready for review, not on drafts.
 
+### Optional local weapon models
+
+You can import a personal Studio v10 library for the local game and armory. Put each weapon in its own folder, such as `ak47/v_ak47.mdl`, `ak47/p_ak47.mdl` and `ak47/w_ak47.mdl`. The Glock uses `glock18`. Use the self-contained files with embedded textures and animation sequences.
+
+```bash
+node tools/import-models.mjs "/path/to/library"
+npm start
+```
+
+Open [the AK-47 in first person](http://localhost:3000/client/arsenal.html?arme=ak47&vue=jeu) to check the import. The `v_` files include hands and animation clips. The `p_` files provide the models carried by players and the `w_` files provide the models on the ground. Timings follow the game's simulation. The shield and any missing models use the built-in artwork.
+
+The generated `.local/models.bin` is ignored by Git and served only to direct same-origin browser requests on loopback. Keep your library private. Other clients can join the same game with the built-in artwork. To change packs, rerun the importer and refresh the browser. Move the generated file out of `.local` and refresh to restore the built-in models.
+
 ## Architecture
 
 - `shared/` runs identically on the server and in the browser:

@@ -19,6 +19,7 @@ import { RenderPass } from '/vendor/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '/vendor/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '/vendor/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from '/vendor/jsm/environments/RoomEnvironment.js';
+import { loadStudio, hasStudio, studioFov, studioDropped } from './render/studio.js';
 import { lightWeapon } from './render/view-light.js';
 import { WorldRenderer, q2t } from './render/world.js';
 import { PlayerModel, ViewModel, weaponMesh } from './render/models.js';
@@ -105,6 +106,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const rim = new THREE.DirectionalLight(0xfff3ce, 1.1);
 rim.position.set(1, 0.6, -1);
 viewScene.add(vsun, vsun.target, rim);
+const studioReady = loadStudio();
 const viewModel = new ViewModel();
 viewScene.add(viewModel.root);
 
@@ -224,7 +226,7 @@ async function loadMap(id, show) {
     show('Carte…');
     buf = new Uint8Array(await res.arrayBuffer());
   }
-  if (!assetsAsked) Promise.all([loadAssets(), loadPlayers({ normals: !HANDHELD && settings.quality === 'high' })]).then(() => { S.rebuildBodies = true; S.rebuildItems = true; }).catch((e) => console.warn('character/weapon models unavailable, using fallback', e));
+  if (!assetsAsked) Promise.all([studioReady.then(loadAssets), loadPlayers({ normals: !HANDHELD && settings.quality === 'high' })]).then(() => { S.rebuildBodies = true; S.rebuildItems = true; }).catch((e) => console.warn('character/weapon models unavailable, using fallback', e));
   assetsAsked = true;
   if (S.worldRenderer) { scene.remove(S.worldRenderer.group); S.worldRenderer.dispose(); S.worldRenderer = worldRenderer = null; }
   S.broken.clear();
@@ -238,6 +240,7 @@ async function loadMap(id, show) {
   await wr.load((k) => show(`Textures… ${Math.round(k * 100)} %`));
   S.worldRenderer = worldRenderer = wr;
   scene.add(S.worldRenderer.group);
+  await studioReady;
   if (!weaponsReady) {
     // Upload the first-person meshes and compile the HDR shaders before
     // joining a round. A tiny viewport keeps the warm-up cheap on dense screens.
@@ -248,7 +251,7 @@ async function loadMap(id, show) {
     for (const id of WEAPON_IDS) {
       if (id === 'shield') viewModel.set('usp', CT, false, true);
       else viewModel.set(id, WEAPONS[id].team || T);
-      viewModel.holder.position.set(6, -7, -12);
+      if (!viewModel.studio) viewModel.holder.position.set(6, -7, -12);
       renderer.render(viewScene, viewCamera);
     }
     viewModel.set(null);
@@ -1137,12 +1140,13 @@ function applyWorldState(ws) {
   for (const [id, wid, x, y, z, sil] of ws.items) {
     seen.add(id);
     if (S.items.has(id)) continue;
-    const g = gunMesh(wid, !!sil) || weaponMesh(wid);
+    const dropped = studioDropped(wid);
+    const g = dropped || gunMesh(wid, !!sil) || weaponMesh(wid);
     const holder = new THREE.Group();
     holder.add(g);
     if (wid === 'shield') g.rotation.x = Math.PI / 2;
-    else g.rotation.set(0, 0, Math.PI / 2);
-    q2t([x, y, z + (wid === 'shield' ? 2 : 1)], holder.position);
+    else if (!dropped) g.rotation.set(0, 0, Math.PI / 2);
+    q2t([x, y, z + (dropped ? -1.9 : wid === 'shield' ? 2 : 1)], holder.position);
     holder.rotation.y = (id * 2.3) % (Math.PI * 2);
     scene.add(holder);
     S.items.set(id, holder);
@@ -1361,7 +1365,7 @@ function handlePredicted(evs) {
     switch (ev.type) {
       case 'fire': {
         audio.shot(ev.weapon, null, ev.sil);
-        viewModel.fire(ev.sil);
+        viewModel.fire(ev.sil, currentItem(S.pred)?.clip);
         for (const dir of ev.pellets ? [ev.dir, ...ev.pellets] : [ev.dir]) {
           const end = [ev.eye[0] + dir[0] * 8192, ev.eye[1] + dir[1] * 8192, ev.eye[2] + dir[2] * 8192];
           const tr = S.world.traceLine(ev.eye, end);
@@ -1392,7 +1396,7 @@ function handlePredicted(evs) {
       }
       case 'pin': case 'shield': audio.utility(ev.type, null); break;
       case 'throw': audio.utility('lob', null); break;
-      case 'knife': viewModel.slash(); audio.knife(null); break;
+      case 'knife': viewModel.slash(ev.kind); audio.knife(null); break;
       case 'dry': audio.dry(null); break;
       case 'reload': audio.reload(null, ev.weapon); break;
       case 'zoom': audio.click(null, 2000, 0.25); break;
@@ -1619,11 +1623,17 @@ function updateBomb(now) {
   }
   if (!S.bombMesh) {
     S.bombMesh = new THREE.Group();
-    S.bombMesh.add(weaponMesh('c4'));
+    const bomb = studioDropped('c4');
+    if (bomb) {
+      const led = weaponMesh('c4').getObjectByName('led');
+      led.position.set(1, bomb.geometry.boundingBox.max.y + 0.1, 0);
+      bomb.add(led);
+    }
+    S.bombMesh.add(bomb || weaponMesh('c4'));
     scene.add(S.bombMesh);
   }
   S.bombMesh.visible = true;
-  q2t([b.p[0], b.p[1], b.p[2] - 0.8], S.bombMesh.position);
+  q2t([b.p[0], b.p[1], b.p[2] - (S.bombMesh.children[0].name === 'w_c4' ? 1.9 : 0.8)], S.bombMesh.position);
   const led = S.bombMesh.getObjectByName('led');
   if (b.s === 'planted') {
     const remain = (b.et - serverNow()) / 1000;
@@ -1733,7 +1743,7 @@ function updateCamera(now, alpha, dt) {
   if (Math.abs(camera.fov - vfov) > 0.01) { camera.fov = vfov; camera.updateProjectionMatrix(); }
   // Leave the rear of the scope in frame on 4:3 and 16:10 displays.
   const minView = 2 * Math.atan(1.176 / Math.max(viewCamera.aspect, 4 / 3)) / DEG;
-  const vm = Math.max(minView, verticalFov(Math.min(settings.fov, 100)) * 0.92);
+  const vm = viewModel.studio ? studioFov(viewCamera.aspect) : Math.max(minView, verticalFov(Math.min(settings.fov, 100)) * 0.92);
   if (Math.abs(viewCamera.fov - vm) > 0.01) { viewCamera.fov = vm; viewCamera.updateProjectionMatrix(); }
 
   // listener
@@ -1908,13 +1918,13 @@ function frame(now) {
 
     // view model
     const st = S.alive ? S.pred : null;
-    // The M4 has a separate moving suppressor. The USP swaps models when lowered.
+    // The procedural USP swaps models when lowered. Studio rigs animate the full transition.
     const vit = st && currentItem(st);
     const silDef = st && WEAPONS[st.weapon] && WEAPONS[st.weapon].silencer;
     const screwing = !!(silDef && st.silEnd > st.time);
     let silOn = !!(vit && vit.sil);
     const remaining = screwing ? (st.silEnd - st.time) / silDef.time : 0;
-    if (st?.weapon === 'usp' && remaining > 0.5) silOn = !silOn;
+    if (st?.weapon === 'usp' && remaining > 0.5 && !hasStudio('usp')) silOn = !silOn;
     viewModel.set(st?.weapon || null, S.team, silOn, !!st && hasShield(st) && st.weapon !== 'c4');
     viewModel.update(dt, {
       bobSpeed: st && st.onground !== -1 ? Math.hypot(st.velocity[0], st.velocity[1]) : 0,
@@ -1922,6 +1932,9 @@ function frame(now) {
       reloading: !!(st && st.reloadEnd) || screwing,
       progress: st?.reloadEnd ? 1 - (st.reloadEnd - st.time) / WEAPONS[st.weapon].reload : 0,
       silencer: silOn ? 1 - remaining : remaining,
+      silencerProgress: screwing ? 1 - remaining : -1,
+      plantProgress: st?.plantStart ? (st.time - st.plantStart) / RULES.plantTime : -1,
+      missing: st?.reloadEnd && vit ? Math.min(vit.reserve, WEAPONS[st.weapon].clip - vit.clip) : 1,
       pinAge: st?.pin ? st.time - st.pin : -1,
       throwAge: st?.thrown ? st.time - st.thrown : -1,
       shieldUp: st?.shieldUp,

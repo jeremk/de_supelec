@@ -1,6 +1,7 @@
 import * as THREE from '/vendor/three.module.js';
 import { WEAPON_IDS, SMOKE_LIFE, SMOKE_RADIUS, SHIELD_TIME, SHIELD, EQUIPMENT_FLAGS as F } from '/shared/constants.js';
 import { mulberry32 } from '/shared/sim.js';
+import { studioHeld } from './studio.js';
 import { equipment } from './equipment.js';
 import { q2t } from './world.js';
 
@@ -94,9 +95,13 @@ export class UtilityEffects {
       live.add(id);
       let g = this.active.get(id);
       if (!g) {
-        const model = equipment(WEAPON_IDS[index]);
-        model.getObjectByName('ring').visible = false;
-        model.scale.setScalar(1.34);
+        const id = WEAPON_IDS[index];
+        const model = studioHeld(id) || equipment(id);
+        const ring = model.getObjectByName('ring');
+        if (ring) {
+          ring.visible = false;
+          model.scale.setScalar(1.34);
+        }
         g = { model, born, now: new THREE.Vector3(), prev: new THREE.Vector3(), smoke: 0 };
         this.active.set(id, g);
         this.scene.add(model);

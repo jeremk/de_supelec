@@ -102,6 +102,24 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
+  // Optional personal models stay outside the public static tree. Only serve
+  // a direct, same-origin loopback request, never a proxied/deployed client.
+  if (url.pathname === '/local-models.bin') {
+    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+    const host = /^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/i.test(req.headers.host || '');
+    const allowed = local && host && !req.headers.forwarded && !req.headers['x-forwarded-for'] &&
+      req.headers['sec-fetch-site'] === 'same-origin';
+    const file = path.join(ROOT, '.local', 'models.bin');
+    if (!allowed || !fs.existsSync(file)) { res.writeHead(204); res.end(); return; }
+    res.writeHead(200, {
+      'content-type': 'application/octet-stream',
+      'cache-control': 'private, no-store',
+      'cross-origin-resource-policy': 'same-origin',
+    });
+    if (req.method === 'HEAD') res.end();
+    else fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    return;
+  }
   const full = resolveStatic(url.pathname);
   const f = full && loadFile(full);
   if (!f) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); return; }

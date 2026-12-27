@@ -2,6 +2,7 @@
 
 import * as THREE from '/vendor/three.module.js';
 import { equipment, props } from './equipment.js';
+import { studioHeld, hasStudio } from './studio.js';
 import { worldGun } from './arsenal.js';
 import { GLTFLoader } from '/vendor/jsm/loaders/GLTFLoader.js';
 
@@ -25,7 +26,7 @@ export function assetsReady() { return !!assets; }
 
 export async function loadAssets() {
   const loader = new GLTFLoader();
-  const ids = Object.keys(GUNS);
+  const ids = Object.keys(GUNS).filter(id => !hasStudio(id, 'p'));
   const guns = await Promise.all(ids.map((id) => loader.loadAsync(`/client/assets/models/guns/${id}.glb`)));
   const gunProtos = {};
   ids.forEach((id, i) => { gunProtos[id] = normaliseGun(guns[i].scene, GUNS[id]); });
@@ -95,7 +96,23 @@ function boreAt(proto) {
   return [(slice.min.x + slice.max.x) / 2, (slice.min.y + slice.max.y) / 2, box.min.z];
 }
 
+const imported = new Map();
 export function gunMesh(id, silenced = false) {
+  const key = id + (silenced ? ':sil' : '');
+  if (imported.has(key)) return imported.get(key).clone();
+  const original = studioHeld(id, silenced);
+  if (original) {
+    if (id !== 'c4' && !Object.hasOwn(props, id)) {
+      const muzzle = boreAt(original);
+      original.userData.muzzle = muzzle;
+      if (id === 'm4a1' && silenced) {
+        original.userData.sil = { at: muzzle, len: 5, r: 0.77 };
+        setSilencer(original, true);
+      }
+    }
+    imported.set(key, original);
+    return original.clone();
+  }
   if (Object.hasOwn(props, id)) {
     const model = equipment(id);
     model.scale.setScalar(id === 'shield' ? 3.5 : 1.34);

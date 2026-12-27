@@ -1,9 +1,11 @@
 import * as THREE from '/vendor/three.module.js';
 import { RoomEnvironment } from '/vendor/jsm/environments/RoomEnvironment.js';
-import { WEAPONS, THROW_WINDUP, THROW_RECOVERY, SHIELD_TIME } from '/shared/constants.js';
+import { WEAPONS, RULES, THROW_WINDUP, THROW_RECOVERY, SHIELD_TIME } from '/shared/constants.js';
 import { BUY_LIST } from './hud.js';
 import { props } from './render/equipment.js';
 import { ViewModel, firstPersonModel } from './render/models.js';
+import { gunMesh } from './render/character.js';
+import { loadStudio, hasStudio, studioFov } from './render/studio.js';
 
 const $ = (id) => document.getElementById(id);
 const pad = (n) => String(n).padStart(2, '0');
@@ -59,6 +61,8 @@ key.shadow.bias = -0.00018;
 const studio = new THREE.Group();
 const view = new ViewModel();
 let throwStart = null,
+  screwStart = null,
+  plantStart = null,
   guardStart = null,
   guardUp = false;
 scene.add(studio, view.root, key, key.target, rim, new THREE.HemisphereLight(0xfffaea, 0x686050, 1.2));
@@ -81,7 +85,11 @@ function draw() {
   if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio()))
     renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  camera.fov = first ? Math.max(67.84, (2 * Math.atan(1.176 / camera.aspect) * 180) / Math.PI) : 21;
+  camera.fov = first
+    ? view.studio
+      ? studioFov(camera.aspect)
+      : Math.max(67.84, (2 * Math.atan(1.176 / camera.aspect) * 180) / Math.PI)
+    : 21;
   camera.updateProjectionMatrix();
   if (first) {
     key.target.position.set(4, -5, -16);
@@ -109,7 +117,8 @@ function centerModel() {
 function loadModel() {
   const def = WEAPONS[current];
   const sil = !!def?.silencer && silenced;
-  reloadStart = throwStart = guardStart = null;
+  reloadStart = throwStart = guardStart = screwStart = plantStart = null;
+  $('silencer').disabled = false;
   guardUp = false;
   $('reload').disabled = false;
   $('fire').disabled = false;
@@ -119,11 +128,23 @@ function loadModel() {
   $('silencer').hidden = !def?.silencer;
   $('silencer').setAttribute('aria-pressed', sil);
   $('inspection').hidden = first;
-  $('actions').hidden = !first || !def || current === 'c4';
+  $('actions').hidden = !first || !def || (current === 'c4' && !hasStudio(current));
   $('reload').hidden = !def?.clip;
   $('fire').textContent =
-    current === 'knife' ? 'Frapper' : def.kind === 'grenade' ? 'Lancer' : current === 'shield' ? 'Lever' : 'Tirer';
-  $('hint').textContent = first ? 'Vue subjective · éclairage de l’armurerie' : 'Glisser pour tourner · molette pour zoomer';
+    current === 'c4'
+      ? 'Poser'
+      : current === 'knife'
+        ? 'Frapper'
+        : def.kind === 'grenade'
+          ? 'Lancer'
+          : current === 'shield'
+            ? 'Lever'
+            : 'Tirer';
+  $('hint').textContent = first
+    ? hasStudio(current)
+      ? 'Modèle importé · animations d’origine'
+      : 'Vue subjective · éclairage de l’armurerie'
+    : 'Glisser pour tourner · molette pour zoomer';
   canvas.classList.toggle('game', first);
   studio.visible = !first;
   view.root.visible = first && !!def;
@@ -134,13 +155,14 @@ function loadModel() {
   }
   view.set(null);
   const object = new THREE.Group();
-  const model = firstPersonModel(current, sil);
-  if (current === 'm4a1') {
+  const imported = hasStudio(current, 'p');
+  const model = imported ? gunMesh(current, sil) : firstPersonModel(current, sil);
+  if (!imported && current === 'm4a1') {
     const tube = model.getObjectByName('suppressor');
     if (!sil) tube.removeFromParent();
   }
   object.add(model);
-  if (current === 'elite') {
+  if (!imported && current === 'elite') {
     const left = model.clone();
     left.position.set(3.1, -1.7, 1.9);
     left.rotation.z = 0.1;
@@ -205,10 +227,17 @@ $('game').onclick = () => {
 };
 $('silencer').onclick = () => {
   silenced = !silenced;
-  loadModel();
+  if (!first || !view.studio) return loadModel();
+  screwStart = performance.now() / 1000;
+  view.set(current, WEAPONS[current].team || 1, silenced);
+  $('silencer').setAttribute('aria-pressed', silenced);
+  $('silencer').disabled = $('reload').disabled = $('fire').disabled = true;
 };
 $('fire').onclick = () => {
-  if (current === 'shield') {
+  if (current === 'c4') {
+    plantStart = performance.now() / 1000;
+    $('fire').disabled = true;
+  } else if (current === 'shield') {
     guardStart = performance.now() / 1000;
     guardUp = !guardUp;
     $('fire').disabled = true;
@@ -221,7 +250,7 @@ $('fire').onclick = () => {
 };
 $('reload').onclick = () => {
   reloadStart = performance.now() / 1000;
-  $('reload').disabled = $('fire').disabled = true;
+  $('silencer').disabled = $('reload').disabled = $('fire').disabled = true;
 };
 function magnify(mult) {
   zoom = clamp(zoom * mult, 0.65, 2.4);
@@ -255,6 +284,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight') step(1);
   if (e.key === 'ArrowLeft') step(-1);
 });
+await loadStudio();
 select(ids.includes(query.get('arme')) ? query.get('arme') : 'm249');
 new ResizeObserver(draw).observe(canvas);
 function animate(ms) {
@@ -263,9 +293,11 @@ function animate(ms) {
   lastTime = time;
   if (first) {
     const progress = reloadStart === null ? 0 : (time - reloadStart) / WEAPONS[current].reload;
-    if (progress >= 1) {
-      reloadStart = null;
-      $('reload').disabled = $('fire').disabled = false;
+    const screw = screwStart === null ? -1 : (time - screwStart) / WEAPONS[current].silencer.time;
+    const plant = plantStart === null ? -1 : (time - plantStart) / RULES.plantTime;
+    if (progress >= 1 || screw >= 1 || plant >= 1) {
+      reloadStart = screwStart = plantStart = null;
+      $('silencer').disabled = $('reload').disabled = $('fire').disabled = false;
     }
     const age = throwStart === null ? -1 : time - throwStart;
     const release = THROW_WINDUP + 0.38;
@@ -285,6 +317,9 @@ function animate(ms) {
       bobSpeed: 0,
       progress: clamp(progress, 0, 1),
       reloading: reloadStart !== null,
+      missing: WEAPONS[current].clip,
+      silencerProgress: screwStart === null ? -1 : screw,
+      plantProgress: plantStart === null ? -1 : plant,
       silencer: silenced ? 1 : 0,
       scoped: false,
       yaw: 0,

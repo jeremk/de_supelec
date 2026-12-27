@@ -8,6 +8,7 @@ import { GLTFLoader } from '/vendor/jsm/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from '/vendor/jsm/geometries/RoundedBoxGeometry.js';
 import * as SkeletonUtils from '/vendor/jsm/utils/SkeletonUtils.js';
 import { EQUIPMENT_FLAGS as F, WEAPONS } from '/shared/constants.js';
+import { studioHeld } from './studio.js';
 import { gunMesh } from './character.js';
 
 const CAST = {
@@ -167,7 +168,7 @@ export class CharacterModel {
     this.weaponKey = key;
     this.weaponId = id;
     if (this.weapon) this.gun.remove(this.weapon);
-    this.weapon = id && id !== 'c4' ? gunMesh(id, silenced) : null;
+    this.weapon = id === 'c4' ? studioHeld(id) : id ? gunMesh(id, silenced) : null;
     if (this.weapon) this.gun.add(this.weapon);
   }
 
@@ -271,6 +272,8 @@ export class CharacterModel {
       const grip = v1.set(-5.9, -3, 3.1).applyQuaternion(this.guard.quaternion).add(this.guard.position);
       grip.sub(this.gun.position).applyQuaternion(q1.copy(this.guard.quaternion).invert());
       this.hand('L', HAND.L, grip, this.guard.quaternion);
+    } else if (this.weaponId === 'elite' && this.weapon.name === 'p_elite') {
+      this.hand('L', HAND.Lpistol, v1.set(-11, -1.2, 1.2), aimQ);
     } else if (!hold.left) this.hand('L', HAND.Lfree, v1.set(-9, -1, 1), aimQ);
     else {
       const p = v1.fromArray(hold.left);

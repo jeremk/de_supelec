@@ -2,6 +2,7 @@
 // Model space: three.js units == Quake units; y up. Player group origin = feet.
 
 import * as THREE from '/vendor/three.module.js';
+import { studioView, hasStudio, studioHeld } from './studio.js';
 import { sidearm } from './sidearms.js';
 import { rifle } from './rifles.js';
 import { hands } from './hands.js';
@@ -191,7 +192,7 @@ export class PlayerModel {
     if (id === this.weaponId) return;
     this.weaponId = id;
     this.weaponHolder.clear();
-    this.weapon = id ? weaponMesh(id) : null;
+    this.weapon = id ? studioHeld(id) || weaponMesh(id) : null;
     if (this.weapon) this.weaponHolder.add(this.weapon);
   }
 
@@ -256,8 +257,12 @@ export class ViewModel {
   }
 
   set(id, team, silenced = false, shield = false) {
-    const key = id + ':' + team + ':' + shield + ':' + (silenced && id !== 'm4a1' ? 1 : 0);
-    if (key === this.key) return;
+    const imported = hasStudio(id);
+    const key = id + ':' + team + ':' + shield + ':' + (imported ? 'studio' : silenced && id !== 'm4a1' ? 1 : 0);
+    if (key === this.key) {
+      if (this.studio) this.studio.silenced = silenced;
+      return;
+    }
     this.key = key;
     const sameGun = id === this.id;
     this.id = id;
@@ -266,11 +271,13 @@ export class ViewModel {
     this.guard = this.grenade = null;
     if (id && shield) {
       this.guard = equipment('shield');
-      const left = hands('elite', team);
-      left.scale.x = -0.721;
-      left.scale.y = left.scale.z = 0.721;
-      left.position.set(1.62, -0.48, 0.378);
-      this.guard.add(left);
+      if (!imported) {
+        const left = hands('elite', team);
+        left.scale.x = -0.721;
+        left.scale.y = left.scale.z = 0.721;
+        left.position.set(1.62, -0.48, 0.378);
+        this.guard.add(left);
+      }
       this.guard.traverse((o) => {
         if (o.isMesh && o.name !== 'visor') o.castShadow = o.receiveShadow = true;
       });
@@ -280,7 +287,15 @@ export class ViewModel {
     this.view = this.rigs = null;
     this.firingSide = 0;
     this.bolt = this.slide = this.mag = this.support = this.suppressor = null;
+    this.studio = imported ? studioView(id) : null;
     if (!id) return;
+    if (this.studio) {
+      this.studio.start(silenced);
+      this.holder.position.set(0, 0, 0);
+      this.holder.rotation.set(0, 0, 0);
+      this.holder.add(this.studio.mesh);
+      return;
+    }
     const g = new THREE.Group();
     // The first-person rigs are independent of the shared world models.
     const model = firstPersonModel(id, silenced);
@@ -331,7 +346,8 @@ export class ViewModel {
   }
 
   // silenced: no muzzle flash (as in CS)
-  fire(silenced = false) {
+  fire(silenced = false, clipLeft) {
+    this.studio?.fire(clipLeft);
     if (this.rigs) this.firingSide = 1 - this.firingSide;
     this.kick = 1;
     this.cycle = 1;
@@ -341,13 +357,15 @@ export class ViewModel {
     }
   }
 
-  slash() {
+  slash(kind) {
+    this.studio?.slash(kind);
     this.swing = 1;
   }
 
   // Muzzle position in view-camera space (the view model camera sits at the origin looking down -z).
   muzzleView(out = new THREE.Vector3()) {
     this.holder.updateMatrix();
+    if (this.studio) return this.studio.muzzle(out).applyMatrix4(this.holder.matrix);
     out.copy(this.muzzle);
     if (this.rigs) {
       const rig = this.rigs[this.firingSide];
@@ -510,6 +528,9 @@ export class ViewModel {
       silencer,
       scoped,
       yaw,
+      silencerProgress = -1,
+      plantProgress = -1,
+      missing = 1,
       pinAge = -1,
       throwAge = -1,
       shieldUp = false,
@@ -528,7 +549,11 @@ export class ViewModel {
     const bob = Math.min(1, bobSpeed / 250);
     const bx = Math.sin(time * 8) * 0.35 * bob;
     const by = Math.abs(Math.cos(time * 8)) * 0.3 * bob;
-    if (this.grenade) this.grenadePose(pinAge, throwAge, bx, by, time);
+    if (this.studio) {
+      this.studio.update(dt, { silencerProgress, plantProgress, missing, pinAge, throwAge, reloading, progress });
+      this.holder.position.set(bx * 0.68 + this.sway, -by * 0.68, 0);
+      this.holder.rotation.set(0, 0, 0);
+    } else if (this.grenade) this.grenadePose(pinAge, throwAge, bx, by, time);
     else if (this.rigs) {
       this.holder.position.set(bx + this.sway, -5.868 - by - this.deployT * 8, -11.682);
       this.holder.rotation.set(0, 0, 0);
@@ -577,11 +602,11 @@ export class ViewModel {
       );
     }
     if (this.suppressor) this.silencerPose(silencer);
-    if (this.id === 'c4') {
+    if (!this.studio && this.id === 'c4') {
       this.holder.position.set(bx, -5.953 - by - this.deployT * 6, -11.781);
       this.holder.rotation.set(0.368 + 0.044 * this.reloadT, -0.094, -0.064);
     }
-    if (this.id === 'knife') {
+    if (!this.studio && this.id === 'knife') {
       this.holder.position.set(5.117 + bx, -4.936 - by - this.deployT * 7, -10.63);
       const s = Math.sin(this.swing * Math.PI);
       this.holder.rotation.set(0.14 - s * 0.6, 0.43 + s * 0.9, -0.09 + s * 0.4);
@@ -598,7 +623,7 @@ export class ViewModel {
       );
       this.guard.rotation.set(0.06 * (1 - up), -0.127 * (1 - up), 0.095 * (1 - up) + 0.23 * Math.sin(up * Math.PI));
       this.holder.position.x += 5.2 * up;
-      this.holder.position.y -= 5.9 * up;
+      this.holder.position.y -= (this.studio ? 11 : 5.9) * up;
     }
     this.flashLight.intensity = 0;
     if (this.flashTime > 0) {

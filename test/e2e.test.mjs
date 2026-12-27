@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
@@ -200,6 +201,23 @@ function raw(text) {
     c.on('error', reject);
   });
 }
+
+test('personal weapon packs stay outside static files and require a same-origin local browser', async () => {
+  const srv = await startServer();
+  try {
+    const probe = (host, headers = '') => raw('HEAD /local-models.bin HTTP/1.1\r\nHost: ' + host + '\r\n' + headers + 'Connection: close\r\n\r\n');
+    const same = 'Sec-Fetch-Site: same-origin\r\n';
+    assert.match(await probe('localhost'), /^HTTP\/1\.1 204/);
+    assert.match(await probe('localhost', 'Sec-Fetch-Site: cross-site\r\n'), /^HTTP\/1\.1 204/);
+    assert.match(await probe('example.org', same), /^HTTP\/1\.1 204/);
+    assert.match(await probe('localhost', same + 'X-Forwarded-For: 192.0.2.1\r\n'), /^HTTP\/1\.1 204/);
+    assert.equal((await fetch(`http://localhost:${PORT}/.local/models.bin`, { method: 'HEAD' })).status, 404);
+    const expected = existsSync(path.join(ROOT, '.local', 'models.bin')) ? 200 : 204;
+    assert.ok((await probe('localhost:' + PORT, same)).startsWith('HTTP/1.1 ' + expected));
+  } finally {
+    srv.proc.kill();
+  }
+});
 
 test('malformed requests and messages do not stop the server', { timeout: 20000 }, async () => {
   const srv = await startServer();
