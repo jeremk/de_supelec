@@ -83,12 +83,13 @@ export class Hud {
     this.el.clip.classList.toggle('low', gun && WEAPONS[weapon] && clip <= Math.ceil(WEAPONS[weapon].clip * 0.2));
   }
 
-  setSlots(slots, current) {
+  // short: compact names for the touch weapon bar
+  setSlots(slots, current, short = false) {
     const parts = [];
     for (const k of [1, 2, 3, 5]) {
       const it = slots && slots[k];
       if (!it) continue;
-      parts.push({ k, name: WEAPON_LABEL[it.id], active: it.id === current });
+      parts.push({ k, name: short && it.id === 'deagle' ? 'Deagle' : WEAPON_LABEL[it.id], active: it.id === current });
     }
     const key = JSON.stringify(parts);
     if (key === this._slotsKey) return;
@@ -96,6 +97,7 @@ export class Hud {
     this.el.slots.replaceChildren(...parts.map((p) => {
       const d = document.createElement('div');
       d.className = 'slot' + (p.active ? ' active' : '');
+      d.dataset.slot = p.k;
       const n = document.createElement('b'); n.textContent = String(p.k === 5 ? 5 : p.k);
       const s = document.createElement('span'); s.textContent = p.name;
       d.append(n, s);

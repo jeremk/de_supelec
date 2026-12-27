@@ -2,7 +2,7 @@
 // plus axis-aligned boxes for players.
 
 import { CONTENTS } from './mapdata.js';
-import { PLAYER_MINS, PLAYER_MAXS } from './constants.js';
+import { PLAYER_MINS, PLAYER_MAXS, RULES } from './constants.js';
 
 const DIST_EPSILON = 0.03125;
 
@@ -292,6 +292,11 @@ export class World {
       if (this.touches(l, origin, usehull)) return l;
     }
     return null;
+  }
+
+  // The map has no func_buyzone: buying is allowed around the team's spawn points.
+  inBuyZone(team, o) {
+    return this.spawns[team].some((s) => Math.hypot(s.origin[0] - o[0], s.origin[1] - o[1]) < RULES.buyZoneRadius && Math.abs(s.origin[2] - o[2]) < 160);
   }
 
   inBombTarget(origin) {
