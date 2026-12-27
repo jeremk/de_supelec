@@ -21,9 +21,9 @@ function sanitizeName(raw) {
 }
 
 export class Room {
-  constructor(code, bsp, { onEmpty } = {}) {
+  constructor(code, map, { onEmpty } = {}) {
     this.code = code;
-    this.world = new World(bsp);
+    this.world = new World(map);
     this.players = new Map();
     this.nextId = 1;
     this.tick = 0;

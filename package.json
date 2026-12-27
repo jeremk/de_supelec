@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
+    "map": "node tools/map/compile.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {

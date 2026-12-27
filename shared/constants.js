@@ -33,7 +33,6 @@ export const MOVE = {
 // Player hulls. usehull 0 = standing (BSP clip hull 1), 1 = ducked (BSP clip hull 3).
 export const PLAYER_MINS = [[-16, -16, -36], [-16, -16, -18]];
 export const PLAYER_MAXS = [[16, 16, 36], [16, 16, 18]];
-export const BSP_HULL_FOR = [1, 3];
 export const VIEW_STAND = 28;
 export const VIEW_DUCK = 12;
 
