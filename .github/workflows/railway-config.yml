@@ -1,42 +1,58 @@
-# Plans .railway/railway.ts on pull requests and applies the reviewed plan on merge.
+# Keeps Railway's production environment identical to .railway/railway.ts.
 # Needs the RAILWAY_TOKEN repository secret: a Railway project token for production.
 name: Railway config
 
-# Not on push to main: Railway waits for the workflows of a pushed commit ("Wait for CI"),
-# so a failed apply there would also block the deployment of the game.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, closed]
     paths:
       - ".railway/**"
+      - ".github/workflows/railway-config.yml"
+  # Every push, not only those that change .railway/, so that what was changed in the
+  # dashboard is reverted too. Railway waits for this workflow before it deploys the
+  # commit ("Wait for CI"): when the config cannot be applied, the game is not deployed.
+  push:
+    branches: [main]
 
 permissions:
   contents: read
-  pull-requests: write # plan comment
-  actions: read # download of the reviewed plan
+
+env:
+  RAILWAY_CLI: "5.91.2"
 
 jobs:
+  # Comments on the pull request with what merging it would change.
   plan:
-    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    # Pull requests from forks do not receive the secret.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
       - uses: railwayapp/config@v1
         with:
           command: plan
           railway-token: ${{ secrets.RAILWAY_TOKEN }}
+          cli-version: ${{ env.RAILWAY_CLI }}
 
   apply:
-    if: github.event.action == 'closed' && github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Railway rejects an apply when another one changes the environment meanwhile.
+    concurrency:
+      group: railway-config-production
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-      - uses: railwayapp/config@v1
-        with:
-          command: apply
-          railway-token: ${{ secrets.RAILWAY_TOKEN }}
-          confirm-destructive: "false" # deleting a service, domain or variable stays a manual decision
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      # Without --confirm-destructive, this fails rather than delete a service or a
+      # variable: declare it in railway.ts, or delete it by hand.
+      - run: npx --yes "@railway/cli@$RAILWAY_CLI" config apply --yes
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
