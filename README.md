@@ -50,6 +50,8 @@ npm test           # moteur, règles, réseau de bout en bout
 
 Node ≥ 22.15. Le port se règle avec `PORT`. En production, mettre `NODE_ENV=production` (cache des fichiers en mémoire).
 
+GitHub Actions lance `npm test` sur les pull requests prêtes à être relues, pas sur les brouillons.
+
 ## Architecture
 
 - `shared/` est exécuté à l'identique par le serveur et par le navigateur :

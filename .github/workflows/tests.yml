@@ -1,0 +1,25 @@
+name: Tests
+
+# Only pull requests that are ready for review: when one is marked ready, then on every push to it.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # The version Railway runs in production. It reads "engines" in package.json as the
+          # oldest major allowed, setup-node would read it as the newest.
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
