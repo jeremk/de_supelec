@@ -11,7 +11,28 @@ export const BUY_LIST = [
   { key: '4', id: 'mp5', cat: 'Mitraillettes' },
   { key: '5', id: 'ak47', cat: 'Fusils' },
   { key: '6', id: 'm4a1', cat: 'Fusils' },
-  { key: '7', id: 'awp', cat: 'Fusils' },
+  { key: '7', id: 'awp', cat: 'Précision' },
+  { key: 'P', id: 'p228', cat: 'Pistolets' },
+  { key: 'F', id: 'fiveseven', cat: 'Pistolets' },
+  { key: 'E', id: 'elite', cat: 'Pistolets' },
+  { key: 'M', id: 'm3', cat: 'Fusils à pompe' },
+  { key: 'X', id: 'xm1014', cat: 'Fusils à pompe' },
+  { key: 'C', id: 'mac10', cat: 'Mitraillettes' },
+  { key: 'T', id: 'tmp', cat: 'Mitraillettes' },
+  { key: 'U', id: 'ump45', cat: 'Mitraillettes' },
+  { key: 'N', id: 'p90', cat: 'Mitraillettes' },
+  { key: 'G', id: 'galil', cat: 'Fusils' },
+  { key: 'H', id: 'famas', cat: 'Fusils' },
+  { key: 'A', id: 'aug', cat: 'Fusils' },
+  { key: 'S', id: 'sg552', cat: 'Fusils' },
+  { key: 'L', id: 'scout', cat: 'Précision' },
+  { key: 'K', id: 'sg550', cat: 'Précision' },
+  { key: 'J', id: 'g3sg1', cat: 'Précision' },
+  { key: 'I', id: 'm249', cat: 'Soutien' },
+  { key: 'V', id: 'hegrenade', cat: 'Grenades' },
+  { key: 'Y', id: 'flashbang', cat: 'Grenades' },
+  { key: 'O', id: 'smokegrenade', cat: 'Grenades' },
+  { key: 'D', id: 'shield', cat: 'Protection' },
   { key: '8', id: 'vest', cat: 'Équipement' },
   { key: '9', id: 'vesthelm', cat: 'Équipement' },
   { key: '0', id: 'defuser', cat: 'Équipement' },
@@ -23,6 +44,8 @@ const BUY_ERR = {
   zone: 'Vous n’êtes pas dans une zone d’achat.',
   team: 'Cet objet n’est pas disponible pour votre équipe.',
   money: 'Vous n’avez pas assez d’argent.',
+  incompatible: 'Lâchez d’abord l’arme incompatible avec G.',
+  busy: 'Terminez l’action en cours avant d’acheter.',
   owned: 'Vous possédez déjà cet objet.',
   unknown: 'Achat impossible.',
 };
@@ -35,8 +58,7 @@ export function itemInfo(id, armor = 0) {
 }
 
 export const WEAPON_LABEL = {
-  knife: 'Couteau', glock: 'Glock-18', usp: 'USP', deagle: 'Desert Eagle', mp5: 'MP5', ak47: 'AK-47', m4a1: 'M4A1', awp: 'AWP',
-  c4: 'C4', bomb: 'Bombe', fall: 'Chute', world: 'Suicide',
+  ...Object.fromEntries(Object.values(WEAPONS).map(({ id, name }) => [id, name])), bomb: 'Bombe', fall: 'Chute', world: 'Suicide',
 };
 
 export class Hud {
@@ -87,9 +109,17 @@ export class Hud {
   // short: compact names for the touch weapon bar
   setSlots(slots, current, short = false) {
     const parts = [];
-    for (const k of [1, 2, 3, 5]) {
+    for (const k of [1, 2, 3, 4, 5]) {
       const it = slots && slots[k];
       if (!it) continue;
+      if (k === 4) {
+        const name = Object.entries(it.counts).filter(([,n])=>n).map(([id,n]) => {
+          const label = {hegrenade:'HE', flashbang:'Flash', smokegrenade:'Fum.'}[id];
+          return (it.id===id?'›':'') + label + (n>1?' ×'+n:'');
+        }).join(' ');
+        parts.push({ k, name: short ? WEAPON_LABEL[it.id]+' ×'+it.counts[it.id] : name, active: it.id===current });
+        continue;
+      }
       parts.push({ k, name: short && it.id === 'deagle' ? 'Deagle' : WEAPON_LABEL[it.id], active: it.id === current });
     }
     const key = JSON.stringify(parts);
@@ -264,7 +294,7 @@ export function renderScoreboard(roster, myId, scores) {
   $('scoreboardSpecs').textContent = specs ? 'Spectateurs : ' + specs : '';
 }
 
-export function renderBuyMenu(team, money, armor, onBuy) {
+export function renderBuyMenu(team, money, armor, onBuy, slots = {}) {
   const root = $('buyList');
   const cats = new Map();
   for (const b of BUY_LIST) {
@@ -272,7 +302,8 @@ export function renderBuyMenu(team, money, armor, onBuy) {
     if (!cats.has(b.cat)) cats.set(b.cat, []);
     cats.get(b.cat).push({ ...b, ...info });
   }
-  const frag = [];
+  const layout = [['Pistolets', 'Fusils à pompe'], ['Mitraillettes', 'Soutien', 'Protection'], ['Fusils','Grenades'], ['Précision', 'Équipement']];
+  const frag = layout.map(() => document.createElement('div'));
   for (const [cat, list] of cats) {
     const col = document.createElement('div');
     col.className = 'buycat';
@@ -281,17 +312,21 @@ export function renderBuyMenu(team, money, armor, onBuy) {
     for (const it of list) {
       const btn = document.createElement('button');
       btn.className = 'buyitem';
+      btn.dataset.buy = it.id;
       const wrongTeam = it.team && it.team !== team;
-      btn.disabled = !!wrongTeam || money < it.price;
+      const count = slots[4]?.counts[it.id] || 0;
+      const limit = WEAPONS[it.id]?.limit;
+      const owned = (limit && count >= limit) || (it.id === 'shield' && slots[1]?.id === 'shield');
+      btn.disabled = !!wrongTeam || money < it.price || !!owned;
       const k = document.createElement('b'); k.textContent = it.key;
-      const n = document.createElement('span'); n.textContent = it.name;
+      const n = document.createElement('span'); n.textContent = it.name + (count ? ' · ' + count + '/' + limit : '');
       const p = document.createElement('i'); p.textContent = '$' + it.price;
       btn.append(k, n, p);
       if (wrongTeam) btn.title = it.team === TEAM.T ? 'Terroristes uniquement' : 'Anti-Terroristes uniquement';
       btn.addEventListener('click', () => onBuy(it.id));
       col.append(btn);
     }
-    frag.push(col);
+    frag[layout.findIndex((column) => column.includes(cat))].append(col);
   }
   root.replaceChildren(...frag);
   $('buyMoney').textContent = '$ ' + money;

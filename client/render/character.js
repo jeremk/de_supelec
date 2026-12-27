@@ -1,6 +1,8 @@
 // Weapons: Quaternius gun models (CC0 1.0, via poly.pizza).
 
 import * as THREE from '/vendor/three.module.js';
+import { equipment, props } from './equipment.js';
+import { worldGun } from './arsenal.js';
 import { GLTFLoader } from '/vendor/jsm/loaders/GLTFLoader.js';
 
 // Weapon models are normalised to: barrel along -z, up +y, grip at the origin, real size in game units (inches).
@@ -94,7 +96,12 @@ function boreAt(proto) {
 }
 
 export function gunMesh(id, silenced = false) {
-  if (!assets || !assets.guns[id]) return null;
+  if (Object.hasOwn(props, id)) {
+    const model = equipment(id);
+    model.scale.setScalar(id === 'shield' ? 3.5 : 1.34);
+    return model;
+  }
+  if (!assets || !assets.guns[id]) return worldGun(id);
   const g = assets.guns[id].clone(true);
   if (silenced) setSilencer(g, true);
   return g;

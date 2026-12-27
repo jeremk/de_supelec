@@ -17,13 +17,23 @@ The game's interface is in French; its labels are quoted below as they appear on
 |---|---|
 | WASD / ZQSD | move (physical keys are used, whatever the keyboard layout) |
 | Space / Ctrl or C / Shift | jump / crouch / walk (silent) |
-| Left click / right click | shoot / AWP scope, USP and M4A1 silencer, Glock burst mode, heavy knife attack |
+| Left click / right click | shoot / sniper scope, rifle zoom, USP and M4A1 silencer, Glock and FAMAS burst modes, heavy knife attack |
 | R / G / E | reload / drop the weapon / defuse |
 | 1-5, wheel, Q/A | switch weapon, previous weapon |
 | B / M / Tab | buy / team / scores |
 | N | large plan: you, your teammates and the sites (the small one, top left, is always there) |
 | Y / U | chat with everyone / with your team |
 | Arrow keys | aim with the keyboard (useful if the mouse cannot be captured) |
+
+### Weapons and equipment
+
+Open **Explorer l’armurerie 3D** from the lobby or visit `/client/arsenal.html?arme=famas`. Drag to rotate and scroll to zoom. **Vue en jeu** shows first-person animations for the same models used in matches. All 30 items are playable, including 24 firearms, a knife, the C4, three types of grenade and the shield.
+
+- Press **B** to open the buy menu. **V** buys an HE ($300), **Y** a flashbang ($200) and **O** a smoke grenade ($300). Carry up to one HE, two flashbangs and one smoke.
+- Press **4** to select a grenade, then press again to cycle. Hold the left mouse button to pull the pin and release to throw. The fuse starts on release.
+- HE blasts can hurt the thrower. Turning away reduces flash intensity. Solid walls block the flash. Smoke spreads once the canister settles and hides player names.
+- **B** then **D** buys a tactical shield for CTs ($2,200). It takes the primary slot and cannot be carried with dual Berettas. Press **G** to drop it.
+- With a shield, right click raises or lowers it. Raising it slows movement and prevents shooting. Crouch to cover your legs. The sides and back remain exposed.
 
 ### On a phone or tablet
 

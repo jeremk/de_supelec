@@ -17,6 +17,7 @@
 <body>
   <div id="game"></div>
 
+  <div id="blind" aria-hidden="true"></div>
   <!-- ============================== HUD -->
   <div id="hud" class="hidden">
     <div id="crosshair"><i class="ct"></i><i class="cb"></i><i class="cl"></i><i class="cr"></i></div>
@@ -64,6 +65,7 @@
       <g id="i-scope"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></g>
       <g id="i-silencer"><rect x="3" y="9" width="12" height="6" rx="1.5"/><path d="M15 12h6M7 9v6M11 9v6"/></g>
       <g id="i-burst"><path d="M5 19V9l2-4 2 4v10zM10.5 19V9l2-4 2 4v10zM16 19V9l2-4 2 4v10z"/></g>
+      <g id="i-shield"><path d="M4 3h16v16l-8 3-8-3z M7 7h10v3H7z"/></g>
       <g id="i-knife"><path d="M4 20l5-5M8 12l4 4 8-12z"/></g>
       <g id="i-drop"><path d="M12 3v11M7 10l5 5 5-5M5 20h14"/></g>
       <g id="i-menu"><path d="M4 7h16M4 12h16M4 17h16"/></g>
@@ -114,20 +116,22 @@
         <input id="codeInput" maxlength="8" placeholder="CODE" autocomplete="off" spellcheck="false">
         <button id="joinBtn">Rejoindre</button>
       </div>
+      <a class="arsenalLink" href="/client/arsenal.html">Explorer l’armurerie 3D ↗</a>
       <div id="lobbyMsg"></div>
       <details class="help">
         <summary>Commandes</summary>
         <ul class="touch-only">
           <li><b>Pouce gauche</b> se déplacer : pousser un peu pour marcher sans bruit, à fond pour courir</li>
           <li><b>Pouce droit</b> viser en glissant, y compris depuis le bouton de tir</li>
-          <li><b>AUTO</b> tire tout seul dès que le viseur est sur un ennemi. L’AWP attend la lunette et l’arrêt.</li>
+          <li><b>AUTO</b> tire tout seul dès que le viseur est sur un ennemi. Les fusils de précision attendent la lunette et l’arrêt.</li>
           <li><b>Bas de l’écran</b> toucher une arme pour la prendre. Les boutons <b>Poser</b>, <b>Désamorcer</b> et <b>Acheter</b> apparaissent quand ils servent.</li>
           <li class="ios-hint">Plein écran sur iPhone : Partager, puis « Sur l’écran d’accueil ».</li>
         </ul>
         <ul>
           <li class="mouse-only"><b>ZQSD / WASD</b> se déplacer · <b>Espace</b> sauter · <b>Ctrl / C</b> s’accroupir · <b>Maj</b> marcher</li>
-          <li class="mouse-only"><b>Clic gauche</b> tirer · <b>Clic droit</b> lunette (AWP), silencieux (USP, M4A1), rafale (Glock), coup puissant (couteau) · <b>R</b> recharger</li>
+          <li class="mouse-only"><b>Clic gauche</b> tirer · <b>Clic droit</b> zoom (précision, AUG, SG 552), silencieux (USP, M4A1), rafale (Glock, FAMAS), coup puissant (couteau) · <b>R</b> recharger</li>
           <li class="mouse-only"><b>1-5</b> armes · <b>A / Q</b> arme précédente · <b>G</b> lâcher · <b>E</b> désamorcer</li>
+          <li class="mouse-only"><b>4</b> choisir une grenade · Maintenir puis relâcher pour lancer · <b>5</b> C4 · Bouclier équipé, clic droit pour le lever ou le baisser</li>
           <li class="mouse-only"><b>B</b> acheter · <b>M</b> équipe · <b>Tab</b> scores · <b>N</b> plan · <b>Y / U</b> chat (tous / équipe) · <b>Échap</b> menu</li>
           <li class="mouse-only"><b>Souris</b> viser (ou <b>flèches</b> si la souris n’est pas capturée)</li>
           <li class="credits">Crédits : joueurs Microsoft Rocketbox (MIT) ; animations « Animated Base Character » par Quaternius (CC-BY 3.0) ; armes Quaternius, textures ambientCG et Poly Haven, sons OpenGameArt (CC0).</li>
@@ -162,7 +166,7 @@
     <div class="panel wide">
       <div class="buyhead"><h2>Acheter</h2><span id="buyMoney"></span><button id="buyClose">Fermer</button></div>
       <div id="buyList"></div>
-      <p class="hint mouse-only">Touches 0-9 pour acheter · B ou Échap pour fermer</p>
+      <p class="hint mouse-only">Touche indiquée pour acheter · B ou Échap pour fermer</p>
     </div>
   </div>
 

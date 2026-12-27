@@ -6,9 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseMap, FACE_INTS } from '../shared/mapdata.js';
 import { World } from '../shared/collision.js';
+import { exposure, shieldHit } from '../server/equipment.js';
 import { Room } from '../server/room.js';
-import { BTN, TEAM, TICK_MS, TICK_DT, RULES, WEAPONS, equipPrice } from '../shared/constants.js';
-import { currentSpread, newSimState, simulateCmd, cloneSimState, giveWeapon, deploy, packSimState, unpackSimState } from '../shared/sim.js';
+import { BTN, TEAM, TICK_MS, TICK_DT, RULES, WEAPONS, SMOKE_LIFE, equipPrice } from '../shared/constants.js';
+import { currentSpread, newSimState, simulateCmd, cloneSimState, giveWeapon, deploy, packSimState, unpackSimState, eyePosition, shieldActive } from '../shared/sim.js';
 import { StepSmoother, LandingDip } from '../client/feel.js';
 import { newPlayerState, playerMove, moveFromButtons } from '../shared/pmove.js';
 
@@ -312,6 +313,8 @@ test('lag compensation hits the target where the shooter saw it', () => {
   const base = room.world.spawns[1][0].origin;
   a.sim.origin = [base[0], base[1], 273.03];
   b.sim.origin = [base[0] + 250, base[1] - 60, 273.03];
+  // Use repeatable spread here. A random miss cannot distinguish broken rewind from inaccuracy.
+  a.seed = 1234;
   giveWeapon(a.sim, 'deagle'); deploy(a.sim, 'deagle'); a.sim.deployEnd = 0;
   steps(room, 8);
   const seenAt = room.time;
@@ -321,6 +324,12 @@ test('lag compensation hits the target where the shooter saw it', () => {
   const eye = [a.sim.origin[0], a.sim.origin[1], a.sim.origin[2] + a.sim.viewOfs];
   const { yaw, pitch } = aimAt(eye, [seenPos[0], seenPos[1], seenPos[2] + 10]);
   const hp = b.health;
+  const before = cloneSimState(a.sim);
+  cmd(room, a, { buttons: BTN.ATTACK, yaw, pitch, rt: room.time });
+  assert.equal(b.health, hp, 'the same shot at Bob’s current position misses');
+  a.sim = before;
+  a.lastSeq = 0;
+  seqs.delete(a);
   cmd(room, a, { buttons: BTN.ATTACK, yaw, pitch, rt: seenAt });
   assert.ok(b.health < hp, 'rewound hit registers');
 });
@@ -428,6 +437,225 @@ test('server: silenced shots are flagged, and a dropped weapon keeps its silence
   cmd(room, a, { buttons: BTN.DROP }); room.step();
   const dropped = [...room.items.values()].find((it) => it.item.id === 'usp');
   assert.ok(dropped && dropped.item.sil === 1, 'dropped USP keeps its silencer');
+});
+
+test('All 24 firearms can be bought by the right team, fired, synced and reloaded', () => {
+  const { room, a, b } = liveRoom();
+  const guns = Object.values(WEAPONS).filter((w) => w.clip);
+  assert.equal(guns.length, 24);
+  for (const def of guns) {
+    const buyer = def.team === TEAM.CT ? b : a;
+    if (def.team) {
+      const wrong = buyer === a ? b : a;
+      wrong.money = 16000;
+      room.buy(wrong, def.id);
+      assert.equal(wrong.money, 16000);
+    }
+    delete buyer.sim.slots[def.slot]; // Clear the default spawn pistol too.
+    buyer.money = 16000;
+    room.buy(buyer, def.id);
+    assert.equal(buyer.money, 16000 - def.price, def.id);
+    assert.equal(buyer.sim.weapon, def.id);
+    const { s, run } = simAt(room, buyer, def.id);
+    run(0, 40);
+    const [shot] = fires(run(BTN.ATTACK));
+    assert.equal(shot?.weapon, def.id);
+    assert.ok(shot.dir.every(Number.isFinite));
+    assert.equal(s.slots[def.slot].clip, def.clip - 1);
+    assert.equal(!!shot.sil, !!def.suppressed);
+    run(0, 110);
+    run(BTN.RELOAD);
+    run(0, 330);
+    assert.equal(s.slots[def.slot].clip, def.clip, def.id);
+    assert.equal(s.slots[def.slot].reserve, def.reserve - 1);
+    const copy = unpackSimState(packSimState(s));
+    assert.equal(copy.weapon, def.id);
+  }
+});
+
+test('Shotgun pellets use deterministic distinct rays and one shot event per shell', () => {
+  const { room, a } = liveRoom();
+  for (const id of ['m3', 'xm1014']) {
+    const shoot = () => fires(simAt(room, a, id).run(BTN.ATTACK));
+    const shots = shoot();
+    assert.equal(shots.length, 1);
+    assert.deepEqual(shots, shoot());
+    const [shot] = shots;
+    assert.equal(new Set([shot.dir, ...shot.pellets].map(String)).size, WEAPONS[id].pellets);
+    const events = [];
+    room.broadcastEvent = (e) => events.push(e);
+    room.handleFire(a, shot, room.time);
+    assert.equal(events.filter(e => e.e === 'shot' && !e.pellet).length, 1);
+    assert.equal(events.filter(e => e.pellet).length, WEAPONS[id].pellets - 1);
+  }
+});
+
+test('FAMAS burst consumes three rounds, rifle optics cycle once, sniper scopes twice', () => {
+  const { room, a } = liveRoom();
+  const { run } = simAt(room, a, 'famas');
+  run(BTN.ATTACK2);
+  run(0, 40);
+  assert.equal(fires(run(BTN.ATTACK, 24)).length, 3);
+  for (const id of ['aug', 'sg552', 'sg550', 'scout', 'g3sg1']) {
+    const sim = simAt(room, a, id);
+    for (const level of WEAPONS[id].optic ? [1, 0] : [1, 2, 0]) {
+      sim.run(BTN.ATTACK2);
+      assert.equal(sim.s.zoom, level, id);
+      sim.run(0, 40);
+    }
+  }
+});
+
+test('grenade purchases, carry limits, cycling and independent inventory prediction', () => {
+  const { room, a } = liveRoom();
+  a.money = 5000;
+  for (const id of ['hegrenade', 'flashbang', 'smokegrenade']) {
+    for (let i = 0; i < 3; i++) room.buy(a, id);
+  }
+  assert.equal(a.money, 4000);
+  assert.deepEqual(a.sim.slots[4].counts, { hegrenade: 1, flashbang: 2, smokegrenade: 1 });
+  for (const id of ['hegrenade', 'flashbang', 'smokegrenade', 'hegrenade']) {
+    cmd(room, a, { slot: 4 });
+    assert.equal(a.sim.weapon, id);
+  }
+  for (const copy of [cloneSimState(a.sim), unpackSimState(packSimState(a.sim))]) {
+    copy.slots[4].counts.flashbang--;
+    assert.equal(a.sim.slots[4].counts.flashbang, 2);
+  }
+});
+
+test('holding a pin never cooks the grenade, a tap waits for the windup, the second flash stays equipped', () => {
+  const { room, a } = liveRoom();
+  const { s, run, ctx } = simAt(room, a, 'flashbang');
+  giveWeapon(s, 'flashbang');
+  assert.deepEqual(run(BTN.ATTACK, 160).map(e => e.type), ['pin']);
+  const copy = unpackSimState(packSimState(s));
+  const release = { seq: 241, buttons: BTN.DROP, pitch: 0, yaw: 90, slot: 2 };
+  const events = simulateCmd(s, release, ctx);
+  assert.deepEqual(events, simulateCmd(copy, release, ctx));
+  assert.deepEqual(events.map(e => e.type), ['throw']);
+  assert.equal(s.slots[4].counts.flashbang, 1);
+  run(0, 80);
+  assert.equal(s.weapon, 'flashbang');
+  run(BTN.ATTACK);
+  assert.equal(run(0, 31).length, 0);
+  assert.equal(run(0)[0].type, 'throw');
+  run(0, 34);
+  assert.equal(s.slots[4], null);
+  assert.equal(s.weapon, 'glock');
+});
+
+test('the HE fuse starts on release, bounces and hurts its owner', () => {
+  const { room, a } = liveRoom();
+  room.buy(a, 'hegrenade');
+  cmd(room, a, { slot: 4 });
+  for (let i = 0; i < 40; i++) cmd(room, a);
+  for (let i = 0; i < 40; i++) cmd(room, a, { buttons: BTN.ATTACK });
+  assert.equal(room.grenades.active.size, 0);
+  cmd(room, a, { pitch: 65 });
+  const [g] = room.grenades.active.values();
+  assert.ok(g.velocity[2] < 0);
+  steps(room, 95);
+  assert.ok(g.lastBounce > g.born);
+  assert.equal(a.health, 100);
+  assert.equal(room.grenades.snapshot().length, 1);
+  room.step();
+  assert.ok(a.health > 0 && a.health < 100);
+  assert.equal(room.grenades.active.size, 0);
+});
+
+test('HE respects friendly fire and armor, even if the thrower disconnects', () => {
+  const { room, a, b } = liveRoom();
+  const g = room.grenades.launch(a, { weapon: 'hegrenade', eye: eyePosition(a.sim) }, { yaw: 0, pitch: 0 });
+  g.pos = [...b.sim.origin];
+  b.armor = 100;
+  const ally = room.addPlayer(fakeWs(), 'Clara');
+  ally.team = a.team;
+  ally.alive = true;
+  ally.sim.origin = [...g.pos];
+  room.players.delete(a.id);
+  room.grenades.detonate(g);
+  assert.equal(b.health, 50);
+  assert.ok(b.armor < 100);
+  assert.equal(ally.health, 100);
+});
+
+test('flash strength depends on facing and distance, opaque geometry blocks the effect', () => {
+  const player = { sim: newSimState(), yaw: 0, pitch: 0 };
+  const eye = eyePosition(player.sim);
+  const flash = (distance, fraction = 1) => exposure({ traceLine: () => ({ fraction }) }, [eye[0] + distance, eye[1], eye[2]], player);
+  assert.equal(flash(100).alpha, 1);
+  assert.ok(flash(-100).hold < flash(100).hold);
+  assert.ok(flash(900).fade < flash(100).fade);
+  assert.equal(flash(1501), null);
+  assert.equal(flash(500, 0.6), null);
+});
+
+test('smoke waits for rest, persists for late viewers, expires and clears at the next round', () => {
+  const { room, a } = liveRoom();
+  const launch = () => room.grenades.launch(a, { weapon: 'smokegrenade', eye: eyePosition(a.sim) }, { yaw: 0, pitch: 65 });
+  const g = launch();
+  steps(room, 95);
+  assert.equal(g.smoke, 0);
+  for (let i = 0; i < 200 && !g.smoke; i++) room.step();
+  assert.ok(g.rest && g.smoke);
+  assert.equal(room.grenades.snapshot()[0][6], g.smoke);
+  steps(room, SMOKE_LIFE * 1000 / TICK_MS - 1);
+  assert.equal(room.grenades.active.size, 1);
+  room.step();
+  assert.equal(room.grenades.active.size, 0);
+  launch();
+  room.startRound();
+  assert.equal(room.grenades.active.size, 0);
+});
+
+test('shield is CT-only at purchase and replaces primary weapons and secondary attacks', () => {
+  const { room, a, b } = liveRoom();
+  a.money = b.money = 10000;
+  room.buy(a, 'shield');
+  assert.equal(a.money, 10000);
+  room.buy(b, 'shield');
+  room.buy(b, 'm4a1');
+  assert.equal(b.money, 7800);
+  const { s, run } = simAt(room, b, 'usp');
+  assert.equal(run(BTN.ATTACK2)[0].type, 'shield');
+  assert.ok(!shieldActive(s));
+  assert.equal(fires(run(BTN.ATTACK, 40)).length, 0);
+  assert.ok(shieldActive(unpackSimState(packSimState(s))));
+  assert.equal(s.silEnd, 0);
+  run(BTN.ATTACK2);
+  run(0, 28);
+  assert.equal(fires(run(BTN.ATTACK)).length, 1);
+  assert.equal(run(BTN.DROP)[0].item.id, 'shield');
+  assert.equal(s.weapon, 'usp');
+});
+
+test('shield intercepts frontal shots using the historical pose, not the current angle', () => {
+  const { room, a, b } = liveRoom();
+  const base = room.world.spawns[1][0].origin;
+  a.sim.origin = [base[0], base[1], 273.03];
+  b.sim.origin = [base[0] + 250, base[1] - 60, 273.03];
+  const yaw = aimAt(b.sim.origin, a.sim.origin).yaw;
+  giveWeapon(b.sim, 'shield');
+  b.sim.deployEnd = 0;
+  cmd(room, b, { buttons: BTN.ATTACK2, yaw });
+  for (let i = 0; i < 34; i++) cmd(room, b, { yaw });
+  steps(room, 3);
+  const seen = room.time;
+  cmd(room, b, { yaw: yaw + 180 });
+  steps(room, 5);
+  const eye = eyePosition(a.sim);
+  const delta = b.sim.origin.map((v, i) => v - eye[i]);
+  const shot = { weapon: 'glock', eye, dir: delta.map(v => v / Math.hypot(...delta)) };
+  room.handleFire(a, shot, seen);
+  assert.equal(b.health, 100);
+  assert.ok(room.events.some(e => e.e === 'block'));
+  room.handleFire(a, shot, room.time);
+  assert.ok(b.health < 100);
+  const plate = { origin: [0, 0, 0], yaw: 0, guarded: true, ducked: false };
+  assert.equal(shieldHit([50, 0, -26], [-1, 0, 0], plate, 80), null);
+  assert.equal(shieldHit([50, 0, 4], [-1, 0, 0], plate, 20), null);
+  assert.ok(shieldHit([50, 0, -15], [-1, 0, 0], { ...plate, ducked: true }, 80));
 });
 
 test('values of the wrong type in a message are ignored', () => {

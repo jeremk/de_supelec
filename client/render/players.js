@@ -7,6 +7,7 @@ import * as THREE from '/vendor/three.module.js';
 import { GLTFLoader } from '/vendor/jsm/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from '/vendor/jsm/geometries/RoundedBoxGeometry.js';
 import * as SkeletonUtils from '/vendor/jsm/utils/SkeletonUtils.js';
+import { EQUIPMENT_FLAGS as F, WEAPONS } from '/shared/constants.js';
 import { gunMesh } from './character.js';
 
 const CAST = {
@@ -22,9 +23,15 @@ const HOLD = {
   awp: { grip: [-3.2, -1.2, -12], left: [0, 0.8, -10], blade: 32 },
   smg: { grip: [-3.4, -1.4, -12], left: [0, 0.6, -8], blade: 26 },
   pistol: { grip: [-6.4, -1.2, -21], left: [-0.6, -1.6, 0.4], blade: 6, both: true },
+  grenade: { grip: [-2, -8, -14], left: null, blade: 18 },
   knife: { grip: [-3, -9, -14], left: null, blade: 18 },
 };
-const holdOf = (id) => HOLD[{ ak47: 'rifle', m4a1: 'rifle', awp: 'awp', mp5: 'smg', knife: 'knife' }[id] || 'pistol'];
+function holdOf(id) {
+  const kind = WEAPONS[id]?.kind;
+  if (kind === 'sniper') return HOLD.awp;
+  if (kind === 'shotgun' || kind === 'heavy') return HOLD.rifle;
+  return HOLD[kind] || HOLD[id] || HOLD.pistol;
+}
 
 const LOOPS = { idle: 1, walk: 140, run: 307, crouch: 1, crouchwalk: 95, jump: 1 }; // speed of the clip, cm/s
 
@@ -197,6 +204,9 @@ export class CharacterModel {
     this.kick *= Math.exp(-dt * 14);
     this.flinch *= Math.exp(-dt * 9);
     this.reload = flags & 4 ? this.reload + dt : 0;
+    this.throwing = !!(flags & F.THROW);
+    const windup = (flags & F.PIN) ? 1 : this.throwing ? -0.58 : 0;
+    this.windup = THREE.MathUtils.damp(this.windup || 0, windup, this.throwing ? 20 : 10, dt);
     this.upper(pitch, holdOf(this.weaponId), !!this.weapon);
   }
 
@@ -234,7 +244,7 @@ export class CharacterModel {
     aimQ.copy(q2).multiply(r.Head);
     if (armed && hold.blade > 20) aimQ.premultiply(q1.setFromAxisAngle(v1.set(0, 0, -1), 9 * DEG));
     this.setTurn(b.Head, aimQ);
-    for (const s of ['L', 'R']) for (const [bone, closed, open] of r[s].fingers) bone.quaternion.copy(armed ? closed : open);
+    for (const s of ['L', 'R']) for (const [bone, closed, open] of r[s].fingers) bone.quaternion.copy(armed && !(s === 'R' && this.throwing) ? closed : open);
     if (!armed) return;
 
     // the weapon turns with the view around the right shoulder
@@ -244,9 +254,24 @@ export class CharacterModel {
     const shoulder = this.placeOf(b[r.R.upper], v4);
     const back = this.weaponId === 'knife' ? -7 : 1.6;
     this.gun.position.set(hold.grip[0], hold.grip[1], hold.grip[2] + this.kick * back).applyQuaternion(aimQ).add(shoulder);
+    // Drive the grip, then solve the elbows and wrists for the same pose.
+    if (hold === HOLD.grenade) {
+      const wind = Math.max(0, this.windup), follow = Math.max(0, -this.windup);
+      this.gun.position.add(v1.set(6 * wind, 14 * wind + 11 * follow, 16 * wind - 15 * follow));
+      aimQ.multiply(q1.setFromAxisAngle(X, wind * 0.55));
+    }
+    const guard = this.guard?.visible;
+    if (guard) {
+      const u = this.raised;
+      this.gun.position.add(v1.set(4 + 2 * u, -10 * u, 13 * u));
+    }
     this.gun.quaternion.copy(aimQ);
     this.hand('R', HAND.R, v1.set(0, -1.2, 1.2), aimQ);
-    if (!hold.left) this.hand('L', HAND.Lfree, v1.set(-9, -1, 1), aimQ);
+    if (guard) {
+      const grip = v1.set(-5.9, -3, 3.1).applyQuaternion(this.guard.quaternion).add(this.guard.position);
+      grip.sub(this.gun.position).applyQuaternion(q1.copy(this.guard.quaternion).invert());
+      this.hand('L', HAND.L, grip, this.guard.quaternion);
+    } else if (!hold.left) this.hand('L', HAND.Lfree, v1.set(-9, -1, 1), aimQ);
     else {
       const p = v1.fromArray(hold.left);
       if (reload) { // the hand goes to the belt for a magazine and brings it to the gun, again and again
@@ -285,6 +310,7 @@ export class CharacterModel {
 
   die() {
     this.dead = true;
+    if (this.guard) this.guard.visible = false;
     this.setWeapon(null);
     this.mixer.stopAllAction();
     this.inner.rotation.y = Math.PI;

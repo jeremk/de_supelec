@@ -5,9 +5,10 @@ import { parseMap } from '/shared/mapdata.js';
 import { MAPS, DEFAULT_MAP } from '/shared/maps.js';
 import { World } from '/shared/collision.js';
 import {
-  TICK_DT, TICK_MS, INTERP_MS, BTN, TEAM, WEAPONS, WEAPON_IDS, RULES, AWP_ZOOM, FOV_DEFAULT, PLAYER_MINS, VIEW_DUCK,
+  TICK_DT, TICK_MS, INTERP_MS, BTN, TEAM, WEAPONS, WEAPON_IDS, EQUIPMENT_FLAGS, RULES, AWP_ZOOM, FOV_DEFAULT, PLAYER_MINS, VIEW_DUCK,
 } from '/shared/constants.js';
-import { simulateCmd, unpackSimState, currentItem, currentSpread } from '/shared/sim.js';
+import { UtilityEffects, poseEquipment } from './render/utility.js';
+import { simulateCmd, unpackSimState, currentItem, currentSpread, hasShield } from '/shared/sim.js';
 import { angleVectors } from '/shared/pmove.js';
 import { rayPlayer, playerBox } from '/shared/hitzones.js';
 import {
@@ -18,6 +19,7 @@ import { RenderPass } from '/vendor/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '/vendor/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '/vendor/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from '/vendor/jsm/environments/RoomEnvironment.js';
+import { lightWeapon } from './render/view-light.js';
 import { WorldRenderer, q2t } from './render/world.js';
 import { PlayerModel, ViewModel, weaponMesh } from './render/models.js';
 import { Radar } from './radar.js';
@@ -87,10 +89,22 @@ scene.add(sun);
 
 const viewScene = new THREE.Scene();
 const viewCamera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.5, 200);
-viewScene.add(new THREE.HemisphereLight(0xfff4e0, 0x403a30, 1.2));
-const vsun = new THREE.DirectionalLight(0xffffff, 1.4);
-vsun.position.set(-0.3, 1, 0.6);
-viewScene.add(vsun);
+const viewFill = new THREE.HemisphereLight(0xfff7dc, 0x574d3c, 0.92);
+viewScene.add(viewFill);
+// A small shadow frustum around the hands only. World lighting stays baked.
+const vsun = new THREE.DirectionalLight(0xfff0da, 2.25);
+vsun.target.position.set(4, -5, -16);
+vsun.position.set(-8, 17, -11);
+vsun.castShadow = true;
+Object.assign(vsun.shadow.camera, { left: -17, right: 17, top: 17, bottom: -17, near: 1, far: 56 });
+vsun.shadow.camera.updateProjectionMatrix();
+vsun.shadow.mapSize.set(1024, 1024);
+vsun.shadow.normalBias = 0.025;
+vsun.shadow.bias = -0.00025;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const rim = new THREE.DirectionalLight(0xfff3ce, 1.1);
+rim.position.set(1, 0.6, -1);
+viewScene.add(vsun, vsun.target, rim);
 const viewModel = new ViewModel();
 viewScene.add(viewModel.root);
 
@@ -101,7 +115,7 @@ viewScene.add(viewModel.root);
   scene.environment = env;
   viewScene.environment = env;
   scene.environmentIntensity = 0.6;
-  viewScene.environmentIntensity = 0.8;
+  viewScene.environmentIntensity = 0.72;
 }
 
 // Post-processing: MSAA render target -> world -> view model -> bloom -> ACES tone mapping + sRGB.
@@ -122,6 +136,7 @@ let resolutionScale = 1; // lowered on phones that cannot keep up
 let worldRenderer = null; // of the current map
 function applyQuality() {
   const high = settings.quality === 'high';
+  renderer.shadowMap.enabled = high;
   bloomPass.enabled = contactPass.enabled = high;
   worldRenderer?.setQuality(high);
   const dpr = window.devicePixelRatio || 1;
@@ -133,6 +148,9 @@ function applyQuality() {
 }
 applyQuality();
 
+function zoomFov(st) {
+  return WEAPONS[st.weapon].optic ? 55 : AWP_ZOOM[st.zoom];
+}
 function verticalFov(horizontalAt43) {
   return 2 * Math.atan(Math.tan((horizontalAt43 * DEG) / 2) * 0.75) / DEG;
 }
@@ -155,6 +173,7 @@ const audio = new Audio();
 audio.setVolume(settings.volume);
 audio.loadSamples();
 const effects = new Effects(scene);
+const utility = new UtilityEffects(scene, $('blind'));
 
 // ------------------------------------------------------------------ state
 
@@ -177,7 +196,7 @@ const S = {
 
 // ------------------------------------------------------------------ map loading
 
-let assetsAsked = false;
+let assetsAsked = false, weaponsReady = false;
 
 // Loads a map in place of the current one, unless it is already there. Tells its progress to show(text).
 async function loadMap(id, show) {
@@ -219,6 +238,24 @@ async function loadMap(id, show) {
   await wr.load((k) => show(`Textures… ${Math.round(k * 100)} %`));
   S.worldRenderer = worldRenderer = wr;
   scene.add(S.worldRenderer.group);
+  if (!weaponsReady) {
+    // Upload the first-person meshes and compile the HDR shaders before
+    // joining a round. A tiny viewport keeps the warm-up cheap on dense screens.
+    show('Préparation des armes…');
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const preview = new THREE.WebGLRenderTarget(32, 32, { type: THREE.HalfFloatType });
+    renderer.setRenderTarget(preview);
+    for (const id of WEAPON_IDS) {
+      if (id === 'shield') viewModel.set('usp', CT, false, true);
+      else viewModel.set(id, WEAPONS[id].team || T);
+      viewModel.holder.position.set(6, -7, -12);
+      renderer.render(viewScene, viewCamera);
+    }
+    viewModel.set(null);
+    renderer.setRenderTarget(null);
+    preview.dispose();
+    weaponsReady = true;
+  }
   S.mapReady = true;
   S.mapId = id;
   // initial camera: overview of the CT spawn
@@ -361,6 +398,7 @@ $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') conne
 $('nameInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') connect($('codeInput').value.trim() ? 'join' : 'create'); });
 
 function resetGameState() {
+  utility.clear();
   for (const b of S.bodies.values()) scene.remove(b.model.root);
   S.bodies.clear();
   for (const c of S.corpses) scene.remove(c.root);
@@ -481,7 +519,7 @@ function openBuyMenu() {
   if (!S.alive) { hud.chat('', 0, 'Vous devez être en vie pour acheter.', { system: true }); return; }
   unlockPointer();
   S.buyKey = S.team + ':' + S.priv.mn + ':' + S.priv.ar;
-  renderBuyMenu(S.team, S.priv.mn, S.priv.ar, (id) => { send({ t: 'buy', i: id }); audio.ui(); });
+  renderBuyMenu(S.team, S.priv.mn, S.priv.ar, (id) => { send({ t: 'buy', i: id }); audio.ui(); }, S.pred?.slots);
   showScreen('buyMenu');
 }
 
@@ -565,7 +603,7 @@ document.addEventListener('mousemove', (e) => {
   let dx = e.movementX || 0, dy = e.movementY || 0;
   // ignore absurd spikes (some browsers report a jump when locking)
   if (Math.abs(dx) > 800 || Math.abs(dy) > 800) return;
-  const zoomScale = S.pred && S.pred.zoom ? AWP_ZOOM[S.pred.zoom] / 90 : 1;
+  const zoomScale = S.pred && S.pred.zoom ? zoomFov(S.pred) / 90 : 1;
   const k = settings.sens * 0.022 * zoomScale;
   S.yaw = (S.yaw - dx * k) % 360;
   if (S.yaw < 0) S.yaw += 360;
@@ -591,7 +629,7 @@ document.addEventListener('wheel', (e) => {
 }, { passive: true });
 
 function cycleWeapon(dir) {
-  const order = [1, 2, 3, 5].filter((k) => S.pred.slots[k]);
+  const order = [1, 2, 3, 4, 5].filter((k) => S.pred.slots[k] && S.pred.slots[k].id !== 'shield');
   if (!order.length) return;
   const cur = WEAPONS[S.pred.weapon] ? WEAPONS[S.pred.weapon].slot : 3;
   let i = order.indexOf(cur);
@@ -616,8 +654,10 @@ document.addEventListener('keydown', (e) => {
   if (S.buyOpen) {
     if (e.code === 'KeyB' || e.code === 'Escape') { e.preventDefault(); closeMenus(); return; }
     const m = /^(?:Digit|Numpad)(\d)$/.exec(e.code);
-    if (m) {
-      const it = BUY_LIST.find((b) => b.key === m[1]);
+    if (m || (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+      if (e.repeat) return;
+      const key = m ? m[1] : e.key.toUpperCase();
+      const it = BUY_LIST.find((b) => b.key === key);
       if (it) { send({ t: 'buy', i: it.id }); audio.ui(); }
       return;
     }
@@ -637,7 +677,8 @@ document.addEventListener('keydown', (e) => {
     case 'Digit1': S.slotReq = 1; break;
     case 'Digit2': S.slotReq = 2; break;
     case 'Digit3': S.slotReq = 3; break;
-    case 'Digit4': case 'Digit5': S.slotReq = 5; break;
+    case 'Digit4': S.slotReq = 4; break;
+    case 'Digit5': S.slotReq = 5; break;
     case 'KeyQ':
       if (S.pred && S.pred.lastWeapon && WEAPONS[S.pred.lastWeapon]) {
         const sl = WEAPONS[S.pred.lastWeapon].slot;
@@ -664,7 +705,7 @@ window.addEventListener('blur', () => { keys.clear(); mouseButtons = 0; mouseCli
 const touch = new TouchControls({
   onLook(dx, dy, speed) {
     if (S.action === 'defuse') return; // the view is held on the bomb
-    const zoomScale = S.pred && S.pred.zoom ? AWP_ZOOM[S.pred.zoom] / 90 : 1;
+    const zoomScale = S.pred && S.pred.zoom ? zoomFov(S.pred) / 90 : 1;
     const k = 0.32 * settings.touchSens * lookGain(speed) * zoomScale * S.lookDrag;
     turnView(-dx * k, dy * k * 0.8);
   },
@@ -761,7 +802,7 @@ function drawnPlayers(rt) {
   const out = [];
   for (const [id, st] of interpolatedBodies(rt)) {
     const b = S.bodies.get(id), team = playerTeam(id);
-    if (id === S.myId || !b || !b.visible) continue;
+    if (id === S.myId || !b || !b.visible || (S.pred && utility.obscured(S.pred.origin, st.pos))) continue;
     out.push({ id, pos: st.pos, ducked: (st.flags & 1) === 1, enemy: (team === T || team === CT) && team !== S.team });
   }
   return out;
@@ -770,7 +811,7 @@ function drawnPlayers(rt) {
 function updateAimAssist(dt) {
   S.lookDrag = 1;
   const st = S.pred;
-  if (!S.touch || !settings.aimAssist || !st || !inGame() || S.action || st.weapon === 'c4') return;
+  if (!S.touch || !settings.aimAssist || !st || st.shieldUp || WEAPONS[st.weapon].slot === 4 || !inGame() || S.action || st.weapon === 'c4') return;
   const eye = [st.origin[0], st.origin[1], st.origin[2] + st.viewOfs];
   const target = assistTarget(S.world, S.glass, eye, S.pitch, S.yaw, drawnPlayers(renderTime()));
   if (!target) return;
@@ -825,7 +866,7 @@ function touchButtons() {
   }
 
   const phase = S.game ? S.game.ph : null;
-  if (settings.autoFire && phase !== 'freeze' && phase !== 'matchover') {
+  if (settings.autoFire && !st.shieldUp && WEAPONS[st.weapon].slot !== 4 && phase !== 'freeze' && phase !== 'matchover') {
     const shot = nextShot(st, S.pitch, S.yaw);
     const hit = targetOnRay(S.world, S.glass, shot.eye, shot.dir, drawnPlayers(renderTime()));
     if (autoFire.update(st, hit)) return b | BTN.ATTACK;
@@ -833,7 +874,12 @@ function touchButtons() {
   return repeatTrigger(st, b);
 }
 
-const ALT_ICON = { awp: 'i-scope', usp: 'i-silencer', m4a1: 'i-silencer', glock: 'i-burst', knife: 'i-knife' };
+const ALT_ICON = { knife: 'i-knife' };
+for (const w of Object.values(WEAPONS)) {
+  if (w.scopedSpeed) ALT_ICON[w.id] = 'i-scope';
+  else if (w.silencer) ALT_ICON[w.id] = 'i-silencer';
+  else if (w.burst) ALT_ICON[w.id] = 'i-burst';
+}
 function updateTouchHud() {
   const st = S.alive ? S.pred : null;
   document.documentElement.classList.toggle('alive', !!st);
@@ -842,10 +888,11 @@ function updateTouchHud() {
   touch.show('action', !!action);
   if (action) touch.el.action.textContent = action === 'plant' ? 'Poser la bombe' : 'Désamorcer';
   if (!st) return;
-  touch.show('alt', !!ALT_ICON[st.weapon]);
-  if (ALT_ICON[st.weapon]) touch.icon('alt', ALT_ICON[st.weapon]);
-  touch.el.alt.classList.toggle('active', !!st.zoom);
-  touch.show('drop', st.weapon !== 'knife');
+  const alt = hasShield(st) && st.weapon !== 'c4' ? 'i-shield' : ALT_ICON[st.weapon];
+  touch.show('alt', !!alt);
+  if (alt) touch.icon('alt', alt);
+  touch.el.alt.classList.toggle('active', st.shieldUp || !!st.zoom);
+  touch.show('drop', hasShield(st) || (st.weapon !== 'knife' && WEAPONS[st.weapon].slot !== 4));
   const bar = $('slots'), key = bar.textContent + window.innerWidth;
   if (S.slotsKey !== key && bar.lastElementChild) { // the drop button follows the last weapon
     S.slotsKey = key;
@@ -1040,6 +1087,7 @@ function onSnapshot(m) {
   if (m.me && S.alive) reconcile(m.me, m.ack);
   else S.pending = S.pending.filter((c) => c.seq > m.ack);
 
+  utility.sync(m.gr || [], m.tm, S.world);
   S.lastSnapTm = m.tm;
   for (const ev of m.ev) handleEvent(ev);
   if (prevPhase !== m.g.ph) onPhase(prevPhase, m.g.ph);
@@ -1048,7 +1096,7 @@ function onSnapshot(m) {
     const key = S.team + ':' + S.priv.mn + ':' + S.priv.ar;
     if (key !== S.buyKey) {
       S.buyKey = key;
-      renderBuyMenu(S.team, S.priv.mn, S.priv.ar, (id) => { send({ t: 'buy', i: id }); audio.ui(); });
+      renderBuyMenu(S.team, S.priv.mn, S.priv.ar, (id) => { send({ t: 'buy', i: id }); audio.ui(); }, S.pred?.slots);
     }
   }
 }
@@ -1092,8 +1140,9 @@ function applyWorldState(ws) {
     const g = gunMesh(wid, !!sil) || weaponMesh(wid);
     const holder = new THREE.Group();
     holder.add(g);
-    g.rotation.set(0, 0, Math.PI / 2);
-    q2t([x, y, z + 1], holder.position);
+    if (wid === 'shield') g.rotation.x = Math.PI / 2;
+    else g.rotation.set(0, 0, Math.PI / 2);
+    q2t([x, y, z + (wid === 'shield' ? 2 : 1)], holder.position);
     holder.rotation.y = (id * 2.3) % (Math.PI * 2);
     scene.add(holder);
     S.items.set(id, holder);
@@ -1146,19 +1195,36 @@ function bleed(pos, dir) {
 
 function handleEvent(ev, priv = false) {
   switch (ev.e) {
+    case 'blind':
+      if (S.alive) utility.flash(ev);
+      break;
+    case 'lob':
+      if (ev.p !== S.myId && bodyPos(ev.p)) audio.utility('lob', bodyPos(ev.p));
+      if (playerTeam(ev.p) === S.team) hud.chat('', 0, playerName(ev.p) + ' · ' + WEAPON_LABEL[ev.w] + ' !', { system:true });
+      break;
+    case 'bounce': audio.utility('bounce', ev.at); break;
+    case 'block':
+      if (!ev.quiet) audio.utility('block', ev.at);
+      for (let i=0;i<5;i++) effects.sprite(effects.sparkMat,ev.at,2.4,0.18,[Math.random()*180-90,Math.random()*180-90,Math.random()*130],480);
+      break;
+    case 'detonation':
+      audio.utility(ev.w,ev.at);
+      if (ev.w === 'hegrenade') effects.grenadeBlast(ev.at);
+      if (ev.w === 'flashbang') effects.sprite(effects.flashMat,ev.at,94,0.13);
+      break;
     case 'shot': {
       if (ev.p === S.myId) break; // predicted locally
-      audio.shot(ev.w, ev.s, !!ev.sl);
+      if (!ev.pellet) audio.shot(ev.w, ev.s, !!ev.sl);
       const b = S.bodies.get(ev.p);
       const muzzle = b && b.model ? muzzleOf(b) : ev.s;
       if (b && b.soldier) b.model.fired();
       effects.tracer(muzzle, ev.d);
-      if (b && !ev.sl) effects.muzzle(muzzle); // silencers hide the flash
+      if (b && !ev.sl && !ev.pellet) effects.muzzle(muzzle); // silencers hide the flash
       if (ev.h === 1) {
         const dir = norm3([ev.d[0] - ev.s[0], ev.d[1] - ev.s[1], ev.d[2] - ev.s[2]]);
         const tr = S.world.traceLine(ev.s, [ev.d[0] + dir[0] * 4, ev.d[1] + dir[1] * 4, ev.d[2] + dir[2] * 4]);
         effects.impact(ev.d, tr.fraction < 1 ? tr.normal : [-dir[0], -dir[1], -dir[2]], tr.sky);
-        audio.impact(ev.d);
+        if (!ev.pellet) audio.impact(ev.d);
       }
       break;
     }
@@ -1225,10 +1291,11 @@ function handleEvent(ev, priv = false) {
       break;
     }
     case 'snd': {
-      if (ev.p === S.myId && ['reload', 'dry', 'knife', 'plant', 'land', 'silencer'].includes(ev.s)) break; // already played by prediction
+      if (ev.p === S.myId && ['reload', 'dry', 'knife', 'plant', 'land', 'silencer', 'pin', 'shield'].includes(ev.s)) break; // already played by prediction
       const pos = ev.p === S.myId ? null : bodyPos(ev.p);
       if (ev.p !== S.myId && !pos) break;
       switch (ev.s) {
+        case 'pin': case 'shield': audio.utility(ev.s, pos); break;
         case 'reload': audio.reload(pos, ev.w); break;
         case 'dry': audio.dry(pos); break;
         case 'land': audio.land(pos); break;
@@ -1253,6 +1320,7 @@ function handleEvent(ev, priv = false) {
       break;
     }
     case 'spawn': {
+      utility.clearFlash();
       if (Number.isFinite(ev.yaw)) { S.yaw = ev.yaw; S.pitch = 0; }
       S.pred = null;
       stairs.reset();
@@ -1294,32 +1362,36 @@ function handlePredicted(evs) {
       case 'fire': {
         audio.shot(ev.weapon, null, ev.sil);
         viewModel.fire(ev.sil);
-        const end = [ev.eye[0] + ev.dir[0] * 8192, ev.eye[1] + ev.dir[1] * 8192, ev.eye[2] + ev.dir[2] * 8192];
-        const tr = S.world.traceLine(ev.eye, end);
-        // stop the tracer at the first remote player along the ray
-        let dist = tr.fraction * 8192, touched = false;
-        for (const b of S.bodies.values()) {
-          if (!b.visible || !b.pos) continue;
-          const h = rayPlayer(ev.eye, ev.dir, b.pos, b.ducked, dist);
-          if (h) { dist = h.t; touched = true; }
-        }
-        const hit = [ev.eye[0] + ev.dir[0] * dist, ev.eye[1] + ev.dir[1] * dist, ev.eye[2] + ev.dir[2] * dist];
-        const muzzleStart = viewMuzzleWorld() || [ev.eye[0] + ev.dir[0] * 20, ev.eye[1] + ev.dir[1] * 20, ev.eye[2] + ev.dir[2] * 20 - 4];
-        effects.tracer(muzzleStart, hit);
-        if (touched) { // without waiting for the server; the hit marker does wait, it never lies
-          if (S.bloodShown.size > 64) S.bloodShown.clear();
-          S.bloodShown.add(ev.seq);
-          bleed(hit, ev.dir);
-        }
-        if (dist >= tr.fraction * 8192 - 0.01 && tr.fraction < 1) {
-          const brush = tr.ent >= 100000 ? S.world.brushEnts[tr.ent - 100000] : null;
-          if (!brush || !brush.breakable) {
-            effects.impact(tr.endpos, tr.normal, tr.sky);
-            if (!tr.sky) audio.impact(tr.endpos);
+        for (const dir of ev.pellets ? [ev.dir, ...ev.pellets] : [ev.dir]) {
+          const end = [ev.eye[0] + dir[0] * 8192, ev.eye[1] + dir[1] * 8192, ev.eye[2] + dir[2] * 8192];
+          const tr = S.world.traceLine(ev.eye, end);
+          // stop the tracer at the first remote player along the ray
+          let dist = tr.fraction * 8192, touched = false;
+          for (const b of S.bodies.values()) {
+            if (!b.visible || !b.pos) continue;
+            const h = rayPlayer(ev.eye, dir, b.pos, b.ducked, dist);
+            if (h) { dist = h.t; touched = !b.guarding; }
+          }
+          const hit = [ev.eye[0] + dir[0] * dist, ev.eye[1] + dir[1] * dist, ev.eye[2] + dir[2] * dist];
+          const muzzleStart = viewMuzzleWorld() || [ev.eye[0] + dir[0] * 20, ev.eye[1] + dir[1] * 20, ev.eye[2] + dir[2] * 20 - 4];
+          effects.tracer(muzzleStart, hit);
+          if (touched) {
+            if (S.bloodShown.size > 64) S.bloodShown.clear();
+            S.bloodShown.add(ev.seq);
+            bleed(hit, dir);
+          }
+          if (dist >= tr.fraction * 8192 - 0.01 && tr.fraction < 1) {
+            const brush = tr.ent >= 100000 ? S.world.brushEnts[tr.ent - 100000] : null;
+            if (!brush || !brush.breakable) {
+              effects.impact(tr.endpos, tr.normal, tr.sky);
+              if (!tr.sky && dir === ev.dir) audio.impact(tr.endpos);
+            }
           }
         }
         break;
       }
+      case 'pin': case 'shield': audio.utility(ev.type, null); break;
+      case 'throw': audio.utility('lob', null); break;
       case 'knife': viewModel.slash(); audio.knife(null); break;
       case 'dry': audio.dry(null); break;
       case 'reload': audio.reload(null, ev.weapon); break;
@@ -1327,7 +1399,7 @@ function handlePredicted(evs) {
       case 'silencer': audio.silencer(null); break;
       case 'mode':
         audio.click(null, 2600, 0.3);
-        hud.center(ev.burst ? 'Mode rafale' : 'Mode semi-automatique', '', 1500);
+        hud.center(ev.burst ? 'Mode rafale' : ev.weapon === 'famas' ? 'Mode automatique' : 'Mode semi-automatique', '', 1500);
         break;
       case 'jump': break;
       case 'land':
@@ -1472,6 +1544,8 @@ function updateBodies(dt) {
     b.model.setWeapon(st.weapon === 'c4' && !(st.flags & 8) ? 'c4' : st.weapon, (st.flags & 512) !== 0);
     b.model.bombPack.visible = (st.flags & 64) !== 0 && st.weapon !== 'c4';
     b.model.kitPack.visible = (st.flags & 256) !== 0;
+    b.guarding = !!(st.flags & EQUIPMENT_FLAGS.GUARD);
+    poseEquipment(b.model, st.flags, dt, duck);
     b.model.pose(b.ducked ? 1 : duck, speed, dt, st.pitch, (st.flags & 2) !== 0, st.flags, Math.atan2(st.vel[1], st.vel[0]) - st.yaw * DEG);
     // footsteps of others
     if (b.lastPos && (st.flags & 2) && speed > 150) {
@@ -1606,7 +1680,7 @@ function updateCamera(now, alpha, dt) {
     o[2] += stairs.at(alpha) + (calmCamera.matches ? 0 : dip);
     const eye = [o[0], o[1], o[2] + vo];
     setCameraFrom(eye, S.pitch + pu[0] + (Math.random() - 0.5) * shake * 3, S.yaw + pu[1] + (Math.random() - 0.5) * shake * 3);
-    if (S.pred.zoom) fovH = AWP_ZOOM[S.pred.zoom];
+    if (S.pred.zoom) fovH = zoomFov(S.pred);
     S.renderOrigin = o;
   } else {
     // dead or spectating
@@ -1657,7 +1731,9 @@ function updateCamera(now, alpha, dt) {
   hud.spectate(spectText);
   const vfov = verticalFov(fovH);
   if (Math.abs(camera.fov - vfov) > 0.01) { camera.fov = vfov; camera.updateProjectionMatrix(); }
-  const vm = verticalFov(Math.min(settings.fov, 100)) * 0.92;
+  // Leave the rear of the scope in frame on 4:3 and 16:10 displays.
+  const minView = 2 * Math.atan(1.176 / Math.max(viewCamera.aspect, 4 / 3)) / DEG;
+  const vm = Math.max(minView, verticalFov(Math.min(settings.fov, 100)) * 0.92);
   if (Math.abs(viewCamera.fov - vm) > 0.01) { viewCamera.fov = vm; viewCamera.updateProjectionMatrix(); }
 
   // listener
@@ -1706,15 +1782,15 @@ function updateHud(now, dt) {
   if (S.alive && st) {
     const it = currentItem(st);
     hud.setAmmo(st.weapon, it && it.clip !== undefined ? it.clip : null, it ? it.reserve : 0,
-      it && it.sil ? 'Silencieux' : it && it.burst ? 'Rafale' : '');
+      st.shieldUp ? 'À couvert' : it?.counts ? '×' + it.counts[st.weapon] : it && it.sil ? 'Silencieux' : it && it.burst ? 'Rafale' : '');
     hud.setSlots(st.slots, st.weapon, S.touch);
     hud.setIcons(!!st.slots[5], !!S.priv.kit);
     // the crosshair opens to the cone the next bullet can take (capped: it would leave the screen in a jump)
     const def = WEAPONS[st.weapon];
     const h = innerHeight, edge = def && def.clip ? spreadPixels(currentSpread(st), h, camera.fov) : 4;
     S.gap += (Math.max(3, Math.min(h * 0.1, edge)) - S.gap) * (1 - Math.exp(-dt * 25));
-    hud.crosshair(S.gap, !(def && def.kind === 'sniper'));
-    hud.scope(st.zoom > 0);
+    hud.crosshair(S.gap, !st.shieldUp && !(def && def.kind === 'sniper'));
+    hud.scope(st.zoom > 0 && !def?.optic);
     // plant / defuse progress
     if (st.plantStart) hud.progress('Pose de la bombe…', (st.time - st.plantStart) / RULES.plantTime);
     else if (g.b.s === 'planted' && g.b.df === S.myId) hud.progress('Désamorçage…', (sn - g.b.ds) / (g.b.de - g.b.ds));
@@ -1742,7 +1818,7 @@ function updateHud(now, dt) {
     for (const [id, b] of S.bodies) {
       if (!b.visible || !b.pos) continue;
       const h = rayPlayer(eye, forward, b.pos, b.ducked, best);
-      if (h) { best = h.t; aim = id; }
+      if (h) { best = h.t; aim = utility.obscured(eye,b.pos) ? null : id; }
     }
   }
   if (aim) hud.aimName(playerName(aim), playerTeam(aim), playerTeam(aim) === S.team);
@@ -1825,27 +1901,37 @@ function frame(now) {
     updateCorpses(dt);
     updateBomb(now);
     updateCamera(now, alpha, dt);
+    utility.update(serverNow(), camera, S.world);
     effects.update(dt);
     S.worldRenderer.update(camera);
     if (S.connected) updateHud(now, dt);
 
     // view model
     const st = S.alive ? S.pred : null;
-    // the silencer appears/disappears halfway through the screwing animation, while the gun is lowered
+    // The M4 has a separate moving suppressor. The USP swaps models when lowered.
     const vit = st && currentItem(st);
     const silDef = st && WEAPONS[st.weapon] && WEAPONS[st.weapon].silencer;
     const screwing = !!(silDef && st.silEnd > st.time);
     let silOn = !!(vit && vit.sil);
-    if (screwing && st.silEnd - st.time > silDef.time * 0.5) silOn = !silOn;
-    viewModel.set(st ? (st.weapon === 'c4' && st.plantStart ? 'c4' : st.weapon) : null, S.team, silOn);
+    const remaining = screwing ? (st.silEnd - st.time) / silDef.time : 0;
+    if (st?.weapon === 'usp' && remaining > 0.5) silOn = !silOn;
+    viewModel.set(st?.weapon || null, S.team, silOn, !!st && hasShield(st) && st.weapon !== 'c4');
     viewModel.update(dt, {
       bobSpeed: st && st.onground !== -1 ? Math.hypot(st.velocity[0], st.velocity[1]) : 0,
       time: now / 1000,
       reloading: !!(st && st.reloadEnd) || screwing,
-      scoped: !!(st && st.zoom),
+      progress: st?.reloadEnd ? 1 - (st.reloadEnd - st.time) / WEAPONS[st.weapon].reload : 0,
+      silencer: silOn ? 1 - remaining : remaining,
+      pinAge: st?.pin ? st.time - st.pin : -1,
+      throwAge: st?.thrown ? st.time - st.thrown : -1,
+      shieldUp: st?.shieldUp,
+      shieldRemaining: st ? Math.max(0, st.shieldTime - st.time) : 0,
+      yaw: S.yaw,
+      scoped: !!(st && st.zoom && !WEAPONS[st.weapon].optic),
     });
 
     viewPass.enabled = !!st;
+    if (st) lightWeapon(dt, camera, viewScene, vsun, viewFill, rim, S.worldRenderer);
     composer.render(dt);
   }
 }

@@ -111,7 +111,7 @@ export class AutoFire {
     if (def.burst && item.burst) return true;
     // semi-automatic: a new click per shot
     if (st.prevButtons & BTN.ATTACK) return false;
-    return def.kind === 'sniper' || hit.dist <= CLOSE || time - st.lastFire >= PISTOL_PACE[def.id];
+    return def.kind === 'sniper' || hit.dist <= CLOSE || time - st.lastFire >= (PISTOL_PACE[def.id] ?? def.cycle);
   }
 }
 

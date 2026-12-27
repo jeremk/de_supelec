@@ -77,7 +77,11 @@ html:not(.touch) .touch-only, html.touch .mouse-only { display: none !important;
 .invite input { flex: 1; min-width: 160px; font-size: 13px; padding: 7px 10px; }
 .invite b { color: var(--accent); letter-spacing: 2px; }
 
-#buyList { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+.arsenalLink { text-align: center; font-size: 14px; color: var(--accent); }
+#buyMenu .wide { width: min(1050px, 100%); }
+#buyList { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr)); gap: 14px; }
+.buycat + .buycat { margin-top: 14px; }
+#buyList .buyitem { padding: 8px; gap: 5px; font-size: 14px; }
 .buycat h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
 .buyitem { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; width: 100%; text-align: left; margin-bottom: 6px; gap: 8px; }
 .buyitem b { color: var(--accent); }
@@ -346,8 +350,13 @@ html.touch .buyitem b { display: none; }
   html.touch .panel h1 { font-size: 30px; }
   html.touch .teambtn { padding: 12px 10px; }
   html.touch #pauseMenu label:not(.check) { display: grid; grid-template-columns: 150px 1fr 44px; align-items: center; }
-  html.touch #buyList { grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  html.touch #buyList { grid-template-columns: repeat(auto-fit, minmax(153px, 1fr)); gap: 10px; }
   html.touch .buycat h3 { margin-bottom: 4px; font-size: 11px; }
   html.touch .buyitem { font-size: 13px; }
   html.touch .sbteam td, html.touch .sbteam th { padding: 1px 4px; font-size: 12px; }
 }
+#blind { position: fixed; inset: 0; background: #fff; pointer-events: none; z-index: 12; opacity: 0; }
+#buyMenu #buyList .buyitem { padding: 6px; margin-bottom: 4px; }
+#buyMenu .buycat + .buycat { margin-top: 10px; }
+#buyMenu .buycat h3 { margin-bottom: 5px; }
+html.touch #buyMenu #buyList .buyitem { min-height: 36px; }

@@ -1,7 +1,7 @@
 // Per-command player simulation (movement + weapons), shared by server and client prediction.
 // Everything here must be deterministic given (state, cmd, ctx).
 
-import { BTN, WEAPONS, TICK_DT, AWP_ZOOM, MOVE, RULES } from './constants.js';
+import { BTN, WEAPONS, TICK_DT, AWP_ZOOM, MOVE, RULES, GRENADES, THROW_WINDUP, THROW_RECOVERY, SHIELD_TIME } from './constants.js';
 import { newPlayerState, copyMoveState, playerMove, moveFromButtons, angleVectors } from './pmove.js';
 
 export function mulberry32(seed) {
@@ -25,7 +25,12 @@ export function newSimState() {
   s.time = 0;
   s.weapon = 'knife';
   s.lastWeapon = 'knife';
-  s.slots = { 1: null, 2: null, 3: { id: 'knife' }, 5: null };
+  s.slots = { 1: null, 2: null, 3: { id: 'knife' }, 4: null, 5: null };
+  s.pin = 0;
+  s.released = false;
+  s.thrown = 0;
+  s.shieldUp = false;
+  s.shieldTime = 0;
   s.nextAttack = 0;
   s.nextAttack2 = 0;
   s.reloadEnd = 0;
@@ -40,19 +45,30 @@ export function newSimState() {
   s.prevButtons = 0;
   s.plantStart = 0;
   s.defusing = false;
-  s.burstLeft = 0;   // Glock burst: rounds still to fire
+  s.burstLeft = 0;   // three-round burst: rounds still to fire
   s.burstNext = 0;   // time of the next burst round
   s.silEnd = 0;      // end of the silencer attach/detach animation
   return s;
 }
+
+export function copySlots(slots) {
+  const result = {};
+  for (const k of [1, 2, 3, 4, 5]) result[k] = slots[k] ? { ...slots[k] } : null;
+  if (result[4]) result[4].counts = { ...slots[4].counts };
+  return result;
+}
+
+export function hasShield(s) { return s.slots[1]?.id === 'shield'; }
+export function shieldActive(s) { return s.shieldUp && s.time >= s.shieldTime - SHIELD_TIME * 0.25; }
 
 export function cloneSimState(s) {
   const d = copyMoveState(s);
   d.time = s.time;
   d.weapon = s.weapon;
   d.lastWeapon = s.lastWeapon;
-  d.slots = {};
-  for (const k of [1, 2, 3, 5]) d.slots[k] = s.slots[k] ? { ...s.slots[k] } : null;
+  d.slots = copySlots(s.slots);
+  d.pin = s.pin; d.released = s.released; d.thrown = s.thrown;
+  d.shieldUp = s.shieldUp; d.shieldTime = s.shieldTime;
   d.nextAttack = s.nextAttack; d.nextAttack2 = s.nextAttack2; d.reloadEnd = s.reloadEnd; d.deployEnd = s.deployEnd;
   d.shotsFired = s.shotsFired; d.decreaseShotsFired = s.decreaseShotsFired; d.accuracy = s.accuracy; d.lastFire = s.lastFire;
   d.direction = s.direction; d.zoom = s.zoom; d.resumeZoom = s.resumeZoom; d.prevButtons = s.prevButtons;
@@ -63,6 +79,11 @@ export function cloneSimState(s) {
 
 export function giveWeapon(s, id, full = true) {
   const def = WEAPONS[id];
+  if (def.slot === 4) {
+    const bag = s.slots[4] ??= { id, counts: {} };
+    bag.counts[id] = Math.min(def.limit, (bag.counts[id] || 0) + 1);
+    return bag;
+  }
   const item = { id };
   if (def.clip) { item.clip = def.clip; item.reserve = full ? def.reserve : 0; }
   s.slots[def.slot] = item;
@@ -70,7 +91,7 @@ export function giveWeapon(s, id, full = true) {
 }
 
 export function bestWeapon(s) {
-  if (s.slots[1]) return s.slots[1].id;
+  if (s.slots[1] && !hasShield(s)) return s.slots[1].id;
   if (s.slots[2]) return s.slots[2].id;
   return 'knife';
 }
@@ -94,6 +115,9 @@ export function holster(s) {
 
 export function deploy(s, id) {
   holster(s);
+  if (id === 'shield') id = bestWeapon(s);
+  s.pin = s.thrown = s.shieldTime = 0;
+  s.shieldUp = s.released = false;
   if (s.weapon !== id) s.lastWeapon = s.weapon;
   s.weapon = id;
   const def = WEAPONS[id];
@@ -105,7 +129,7 @@ export function deploy(s, id) {
   s.zoom = 0;
   s.resumeZoom = 0;
   s.shotsFired = 0;
-  s.accuracy = INITIAL_ACCURACY[id] ?? 0;
+  s.accuracy = INITIAL_ACCURACY[def.profile || id] ?? 0;
   s.lastFire = 0;
   s.plantStart = 0;
   s.burstLeft = 0;
@@ -113,7 +137,8 @@ export function deploy(s, id) {
 
 export function maxSpeedFor(s) {
   const def = WEAPONS[s.weapon] || WEAPONS.knife;
-  if (def.id === 'awp' && s.zoom > 0) return def.scopedSpeed;
+  if (s.shieldUp) return WEAPONS.shield.speed;
+  if (def.scopedSpeed && s.zoom > 0) return def.scopedSpeed;
   return def.speed;
 }
 
@@ -134,12 +159,13 @@ function kickBack(s, rng, upBase, latBase, upMod, latMod, upMax, latMax, dirChan
 }
 
 // Computes spread, applies accuracy bookkeeping and recoil. Must be called with shotsFired already incremented.
-// item carries the weapon's own modes: sil (silencer on), burst (Glock burst mode).
+// item carries the weapon's own modes: sil (silencer on), burst (three-round burst mode).
 function weaponSpreadAndKick(s, rng, prevShots, item) {
   const speed2d = Math.hypot(s.velocity[0], s.velocity[1]);
   const air = s.onground === -1;
   const duck = s.ducking;
-  const w = s.weapon;
+  const def = WEAPONS[s.weapon];
+  const w = def.profile || s.weapon;
   let spread = 0;
   const pistolAcc = (decay, mult, lo, hi) => {
     if (s.lastFire !== 0) {
@@ -202,6 +228,10 @@ function weaponSpreadAndKick(s, rng, prevShots, item) {
       else kickBack(s, rng, 0.65, 0.35, 0.25, 0.015, 3.5, 2.25, 7);
       break;
     }
+    case 'shotgun':
+      spread = air ? 0.15 : speed2d > 140 ? 0.095 : 0.0675;
+      s.punch[0] -= def.auto ? 2 : 4;
+      break;
     case 'awp': {
       spread = air ? 0.85 : speed2d > 140 ? 0.25 : speed2d > 10 ? 0.1 : duck ? 0 : 0.001;
       if (s.zoom === 0) spread += 0.08;
@@ -210,7 +240,7 @@ function weaponSpreadAndKick(s, rng, prevShots, item) {
     }
     default: break;
   }
-  return spread;
+  return def.optic && s.zoom ? spread * 0.65 : spread;
 }
 
 // Spread of a bullet fired right now, for the crosshair. Works on a copy: neither the accuracy nor the recoil change.
@@ -237,6 +267,38 @@ function shotDirection(s, cmd, rng, spread) {
   return dir;
 }
 
+// Keep the grenade selected through the follow-through, even for the last one.
+// The server starts its timer only at release. The pin can be held indefinitely.
+function grenadeStep(s, cmd, buttons, canAct, events) {
+  const bag = s.slots[4];
+  const id = s.weapon;
+  if (s.thrown) {
+    if (s.time < s.thrown + THROW_RECOVERY) return;
+    if (!bag.counts[id]) {
+      bag.id = GRENADES.find(k => bag.counts[k]);
+      if (!bag.id) s.slots[4] = null;
+      deploy(s, bestWeapon(s));
+    } else {
+      deploy(s, id);
+    }
+    events.push({ type: 'switch', weapon: s.weapon });
+    return;
+  }
+  if (!canAct || s.time < s.nextAttack) return;
+  if (!s.pin && (buttons & BTN.ATTACK) && bag.counts[id]) {
+    s.pin = s.time;
+    events.push({ type: 'pin', weapon: id });
+  }
+  if (!s.pin) return;
+  if (!(buttons & BTN.ATTACK)) s.released = true;
+  if (!s.released || s.time < s.pin + THROW_WINDUP) return;
+  bag.counts[id]--;
+  s.thrown = s.time;
+  s.pin = 0;
+  s.released = false;
+  events.push({ type: 'throw', weapon: id, eye: eyePosition(s), seq: cmd.seq });
+}
+
 // Ticks the player's simulation by one command.
 // cmd: { seq, buttons, pitch, yaw, slot }
 // ctx: { world, boxes, frozen, seed, inBombTarget(origin)->bool, canDefuse(state)->bool, team }
@@ -248,14 +310,23 @@ export function simulateCmd(s, cmd, ctx) {
   const pressed = buttons & ~s.prevButtons;
 
   // Weapon switch (slot request)
-  if (cmd.slot && s.slots[cmd.slot] && s.slots[cmd.slot].id !== s.weapon && !s.plantStart) {
-    deploy(s, s.slots[cmd.slot].id);
-    events.push({ type: 'switch', weapon: s.weapon });
+  const locked = s.pin || s.thrown || s.plantStart;
+  if (cmd.slot && s.slots[cmd.slot] && !locked) {
+    const slot = s.slots[cmd.slot];
+    if (cmd.slot === 4 && slot.id === s.weapon) {
+      const owned = GRENADES.filter(id => slot.counts[id]);
+      slot.id = owned[(owned.indexOf(slot.id) + 1) % owned.length];
+    }
+    const next = slot.id === 'shield' ? bestWeapon(s) : slot.id;
+    if (next !== s.weapon) {
+      deploy(s, next);
+      events.push({ type: 'switch', weapon: s.weapon });
+    }
   }
 
   // Drop current weapon (G)
-  if ((pressed & BTN.DROP) && !ctx.frozen) {
-    const def = WEAPONS[s.weapon];
+  if ((pressed & BTN.DROP) && !ctx.frozen && !locked) {
+    const def = hasShield(s) && s.weapon !== 'c4' ? WEAPONS.shield : WEAPONS[s.weapon];
     if (def && (def.slot === 1 || def.slot === 2 || def.slot === 5) && s.slots[def.slot]) {
       const item = s.slots[def.slot];
       holster(s);
@@ -313,7 +384,16 @@ export function simulateCmd(s, cmd, ctx) {
     s.resumeZoom = 0;
   }
 
-  const canAct = !ctx.frozen && s.time >= s.deployEnd;
+  const shield = hasShield(s) && s.weapon !== 'c4';
+  const ready = !ctx.frozen && s.time >= s.deployEnd && s.time >= s.shieldTime;
+  if (shield && ready && (pressed & BTN.ATTACK2) && !s.pin && !s.thrown && !s.reloadEnd && !s.defusing && s.time >= s.nextAttack) {
+    s.shieldUp = !s.shieldUp;
+    s.shieldTime = s.time + SHIELD_TIME;
+    s.burstLeft = 0;
+    events.push({ type: 'shield', up: s.shieldUp });
+  }
+  const canAct = ready && !s.shieldUp && s.time >= s.shieldTime;
+  if (def.slot === 4) grenadeStep(s, cmd, buttons, canAct, events);
   const startReload = () => {
     if (item && def.clip && !s.reloadEnd && s.time >= s.silEnd && item.clip < def.clip && item.reserve > 0) {
       s.reloadEnd = s.time + def.reload;
@@ -327,17 +407,17 @@ export function simulateCmd(s, cmd, ctx) {
 
   if (canAct && (pressed & BTN.RELOAD)) startReload();
 
-  // Zoom (AWP)
-  if (canAct && (pressed & BTN.ATTACK2) && def.id === 'awp' && !s.reloadEnd && s.time >= s.nextAttack2) {
-    s.zoom = (s.zoom + 1) % AWP_ZOOM.length;
+  // Integrated optics toggle one level. Sniper scopes cycle two levels.
+  if (canAct && (pressed & BTN.ATTACK2) && def.scopedSpeed && !s.reloadEnd && s.time >= s.nextAttack2) {
+    s.zoom = (s.zoom + 1) % (def.optic ? 2 : AWP_ZOOM.length);
     s.resumeZoom = 0;
     s.nextAttack2 = s.time + 0.3;
     events.push({ type: 'zoom', zoom: s.zoom });
   }
 
-  // Right click on the USP / M4A1 screws the silencer on or off; on the Glock it toggles burst mode.
+  // Right click on the USP / M4A1 screws the silencer on or off; on the Glock and FAMAS it toggles burst mode.
   // Both are kept on the weapon itself, so a dropped weapon keeps them (as in CS).
-  if (canAct && (pressed & BTN.ATTACK2) && item && !s.reloadEnd && s.time >= s.nextAttack2) {
+  if (!shield && canAct && (pressed & BTN.ATTACK2) && item && !s.reloadEnd && s.time >= s.nextAttack2) {
     if (def.silencer) {
       item.sil = item.sil ? 0 : 1;
       s.silEnd = s.time + def.silencer.time;
@@ -373,7 +453,7 @@ export function simulateCmd(s, cmd, ctx) {
   if (canAct && def.id === 'knife') {
     let kind = null;
     if ((buttons & BTN.ATTACK) && s.time >= s.nextAttack) { kind = 'slash'; s.nextAttack = s.time + 0.4; s.nextAttack2 = s.time + 0.5; }
-    else if ((buttons & BTN.ATTACK2) && s.time >= s.nextAttack2) { kind = 'stab'; s.nextAttack = s.time + 1.1; s.nextAttack2 = s.time + 1.1; }
+    else if (!shield && (buttons & BTN.ATTACK2) && s.time >= s.nextAttack2) { kind = 'stab'; s.nextAttack = s.time + 1.1; s.nextAttack2 = s.time + 1.1; }
     if (kind) {
       const eye = [s.origin[0], s.origin[1], s.origin[2] + s.viewOfs];
       const { forward } = angleVectors(cmd.pitch, cmd.yaw);
@@ -384,7 +464,7 @@ export function simulateCmd(s, cmd, ctx) {
   // Guns
   if (canAct && def.clip && (buttons & BTN.ATTACK) && !s.reloadEnd && s.time >= s.nextAttack) {
     const burst = def.burst && item.burst ? def.burst : null;
-    // semi-automatic weapons need a new click; the Glock in burst mode keeps firing bursts while held
+    // Semi-automatic weapons need a new click. Burst modes repeat while held.
     const semiBlocked = !def.auto && !burst && (s.prevButtons & BTN.ATTACK);
     if (item.clip <= 0) {
       if (!(s.prevButtons & BTN.ATTACK)) {
@@ -400,17 +480,18 @@ export function simulateCmd(s, cmd, ctx) {
       const spread = weaponSpreadAndKick(s, rng, prevShots, item);
       s.nextAttack = s.time + (burst ? burst.cycle : def.cycle);
       if (burst) { s.burstLeft = burst.count - 1; s.burstNext = s.time + burst.gap; }
-      if (def.id === 'awp' && s.zoom > 0) { s.resumeZoom = s.zoom; s.zoom = 0; }
+      if ((def.id === 'awp' || def.id === 'scout') && s.zoom > 0) { s.resumeZoom = s.zoom; s.zoom = 0; }
       const dir = shotDirection(s, cmd, rng, spread);
       const eye = [s.origin[0], s.origin[1], s.origin[2] + s.viewOfs];
       const sil = def.silencer && item.sil ? def.silencer : null;
       events.push({
         type: 'fire', weapon: def.id, eye, dir, seq: cmd.seq, spread,
-        dmg: sil ? sil.dmg : def.dmg, range: sil ? sil.range : def.range, sil: !!sil,
+        dmg: sil ? sil.dmg : def.dmg, range: sil ? sil.range : def.range, sil: !!sil || !!def.suppressed,
+        pellets: def.pellets ? Array.from({ length: def.pellets - 1 }, () => shotDirection(s, cmd, rng, spread)) : undefined,
       });
     }
   } else if (s.burstLeft > 0 && s.time >= s.burstNext) {
-    // rest of a Glock burst (CS FireRemaining): fixed small spread, lower damage, no extra recoil
+    // rest of a three-round burst (CS FireRemaining): fixed small spread, lower damage, no extra recoil
     if (!def.burst || !item || item.clip <= 0 || s.reloadEnd || ctx.frozen) s.burstLeft = 0;
     else {
       item.clip--;
@@ -436,6 +517,7 @@ export function packSimState(s) {
   return {
     o: s.origin, v: s.velocity, uh: s.usehull, dk: s.ducking ? 1 : 0, id: s.inDuck ? 1 : 0, dt: s.duckTime, vo: s.viewOfs,
     og: s.onground, ob: s.oldButtons, st: s.stamina, fv: s.fallVelocity, mt: s.movetype, pu: s.punch,
+    pin: s.pin, rel: +s.released, th: s.thrown, sh: +s.shieldUp, sht: s.shieldTime,
     t: s.time, w: s.weapon, lw: s.lastWeapon, sl: s.slots, na: s.nextAttack, na2: s.nextAttack2, re: s.reloadEnd, de: s.deployEnd,
     sf: s.shotsFired, dsf: s.decreaseShotsFired, ac: s.accuracy, lf: s.lastFire, dr: s.direction, zm: s.zoom, rz: s.resumeZoom,
     pb: s.prevButtons, ps: s.plantStart, df: s.defusing ? 1 : 0, bl: s.burstLeft, bn: s.burstNext, se: s.silEnd,
@@ -447,8 +529,9 @@ export function unpackSimState(p, s = newSimState()) {
   s.usehull = p.uh; s.ducking = !!p.dk; s.inDuck = !!p.id; s.duckTime = p.dt; s.viewOfs = p.vo;
   s.onground = p.og; s.oldButtons = p.ob; s.stamina = p.st; s.fallVelocity = p.fv; s.movetype = p.mt; s.punch = [p.pu[0], p.pu[1], p.pu[2]];
   s.time = p.t; s.weapon = p.w; s.lastWeapon = p.lw;
-  s.slots = {};
-  for (const k of [1, 2, 3, 5]) s.slots[k] = p.sl[k] ? { ...p.sl[k] } : null;
+  s.slots = copySlots(p.sl);
+  s.pin = p.pin || 0; s.released = !!p.rel; s.thrown = p.th || 0;
+  s.shieldUp = !!p.sh; s.shieldTime = p.sht || 0;
   s.nextAttack = p.na; s.nextAttack2 = p.na2; s.reloadEnd = p.re; s.deployEnd = p.de; s.shotsFired = p.sf; s.decreaseShotsFired = p.dsf;
   s.accuracy = p.ac; s.lastFire = p.lf; s.direction = p.dr; s.zoom = p.zm; s.resumeZoom = p.rz; s.prevButtons = p.pb; s.plantStart = p.ps; s.defusing = !!p.df;
   s.burstLeft = p.bl || 0; s.burstNext = p.bn || 0; s.silEnd = p.se || 0;

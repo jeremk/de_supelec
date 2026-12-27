@@ -3,9 +3,10 @@
 import crypto from 'node:crypto';
 import { World } from '../shared/collision.js';
 import {
-  TICK_MS, SNAPSHOT_EVERY, BTN, RULES, WEAPONS, EQUIP, TEAM, HITGROUP, HITGROUP_MULT, MAX_UNLAG_MS, WEAPON_INDEX, equipPrice,
+  TICK_MS, SNAPSHOT_EVERY, BTN, RULES, WEAPONS, EQUIP, EQUIPMENT_FLAGS, TEAM, HITGROUP, HITGROUP_MULT, MAX_UNLAG_MS, WEAPON_INDEX, equipPrice,
 } from '../shared/constants.js';
-import { newSimState, simulateCmd, giveWeapon, deploy, holster, bestWeapon, packSimState, currentItem } from '../shared/sim.js';
+import { newSimState, simulateCmd, giveWeapon, deploy, holster, bestWeapon, packSimState, currentItem, copySlots, hasShield, shieldActive } from '../shared/sim.js';
+import { GrenadeField, shieldHit } from './equipment.js';
 import { rayPlayer, playerBox } from '../shared/hitzones.js';
 
 const PHASE = { WARMUP: 'warmup', FREEZE: 'freeze', LIVE: 'live', OVER: 'over', MATCHOVER: 'matchover' };
@@ -39,6 +40,7 @@ export class Room {
     this.buyEnd = 0;
     this.bomb = { state: 'none' };
     this.items = new Map();
+    this.grenades = new GrenadeField(this);
     this.nextItemId = 1;
     this.worldVersion = 1;
     this.events = [];
@@ -174,10 +176,9 @@ export class Room {
     const old = p.sim;
     const s = newSimState();
     if (keepWeapons && p.alive) {
-      for (const k of [1, 2]) {
-        s.slots[k] = old.slots[k] ? { ...old.slots[k] } : null;
-        if (s.slots[k]) delete s.slots[k].na; // the clock restarts from 0
-      }
+      s.slots = copySlots(old.slots);
+      s.slots[5] = null;
+      for (const k of [1, 2]) if (s.slots[k]) delete s.slots[k].na; // the clock restarts from 0
     }
     if (!s.slots[2]) giveWeapon(s, p.team === T ? 'glock' : 'usp');
     s.origin = spot.origin;
@@ -235,6 +236,7 @@ export class Room {
   }
 
   clearItems() {
+    this.grenades.clear();
     this.items.clear();
     this.worldVersion++;
   }
@@ -423,7 +425,7 @@ export class Room {
         pitch: Math.max(-89, Math.min(89, pitch)),
         yaw: ((yaw % 360) + 360) % 360,
         buttons: (c[3] | 0) & 0xffff,
-        slot: [0, 1, 2, 3, 5].includes(c[4] | 0) ? (c[4] | 0) : 0,
+        slot: [0, 1, 2, 3, 4, 5].includes(c[4] | 0) ? (c[4] | 0) : 0,
         rt: Number(c[5]) || 0,
       };
       p.pitch = cmd.pitch; p.yaw = cmd.yaw;
@@ -458,6 +460,8 @@ export class Room {
     const evs = simulateCmd(p.sim, cmd, ctx);
     for (const ev of evs) {
       switch (ev.type) {
+        case 'throw': this.grenades.launch(p, ev, cmd); break;
+        case 'pin': case 'shield': this.broadcastEvent({ e: 'snd', p: p.id, s: ev.type }); break;
         case 'fire': this.handleFire(p, ev, cmd.rt); break;
         case 'knife': this.handleKnife(p, ev, cmd.rt); break;
         case 'land':
@@ -508,12 +512,16 @@ export class Room {
     for (const q of this.players.values()) {
       if (q === shooter || !q.alive) continue;
       let origin = q.sim.origin, ducked = q.sim.usehull === 1;
+      let yaw = q.yaw, guarded = shieldActive(q.sim);
       const h = q.history;
       if (t < now && h.length) {
         // history is ordered by time; find the bracketing samples
         let i = h.length - 1;
         while (i > 0 && h[i].t > t) i--;
         const a = h[i], b = h[Math.min(i + 1, h.length - 1)];
+        const pose = t - a.t <= b.t - t ? a : b;
+        yaw = pose.yaw;
+        guarded = pose.guarded;
         if (a.t <= t && b.t >= t && b !== a) {
           const f = (t - a.t) / (b.t - a.t);
           origin = [a.o[0] + (b.o[0] - a.o[0]) * f, a.o[1] + (b.o[1] - a.o[1]) * f, a.o[2] + (b.o[2] - a.o[2]) * f];
@@ -524,17 +532,22 @@ export class Room {
           origin = a.o; ducked = a.dk;
         }
       }
-      out.push({ p: q, origin, ducked });
+      out.push({ p: q, origin, ducked, yaw, guarded });
     }
     return out;
   }
 
   handleFire(p, ev, rt) {
+    // All pellets use the same lag-compensated poses and consume one shell.
+    const targets = this.rewind(p, rt);
+    this.traceShot(p, ev, targets, ev.dir);
+    if (ev.pellets) for (const dir of ev.pellets) this.traceShot(p, ev, targets, dir, true);
+  }
+
+  traceShot(p, ev, targets, dir, pellet = false) {
     const def = WEAPONS[ev.weapon];
     // silencer and burst rounds change damage and range; ev comes from our own simulateCmd
     const baseDmg = ev.dmg ?? def.dmg, rangeMod = ev.range ?? def.range;
-    const targets = this.rewind(p, rt);
-    const dir = ev.dir;
     let start = ev.eye;
     const maxDist = 8192;
     let travelled = 0;
@@ -548,12 +561,19 @@ export class Room {
       const wallDist = tr.fraction * remain;
       let best = null;
       for (const tg of targets) {
-        const h = rayPlayer(start, dir, tg.origin, tg.ducked, wallDist);
+        if (!tg.p.alive) continue;
+        const h = shieldHit(start, dir, tg, wallDist) || rayPlayer(start, dir, tg.origin, tg.ducked, wallDist);
         if (h && (!best || h.t < best.t)) best = { ...h, tg };
       }
       if (best) {
         const dist = travelled + best.t;
         const pos = [start[0] + dir[0] * best.t, start[1] + dir[1] * best.t, start[2] + dir[2] * best.t];
+        if (best.shield) {
+          endpoint = pos;
+          hitKind = 3;
+          this.broadcastEvent({ e: 'block', at: pos.map(r2), p: best.tg.p.id, quiet: pellet });
+          break;
+        }
         const dmg = baseDmg * Math.pow(rangeMod, dist / 500) * HITGROUP_MULT[best.group];
         endpoint = pos;
         hitKind = 2;
@@ -587,6 +607,7 @@ export class Room {
     if (!endpoint) endpoint = [start[0] + dir[0] * 64, start[1] + dir[1] * 64, start[2] + dir[2] * 64];
     const shot = { e: 'shot', p: p.id, w: def.id, s: ev.eye.map(r2), d: endpoint.map(r2), h: hitKind, q: ev.seq };
     if (ev.sil) shot.sl = 1;
+    if (pellet) shot.pellet = 1;
     this.broadcastEvent(shot);
   }
 
@@ -599,7 +620,7 @@ export class Room {
     let best = null;
     for (const tg of targets) {
       // ray first, then a fat test (CS falls back to a hull trace when the line misses)
-      let h = rayPlayer(ev.eye, ev.dir, tg.origin, tg.ducked, wallDist);
+      let h = shieldHit(ev.eye, ev.dir, tg, wallDist) || rayPlayer(ev.eye, ev.dir, tg.origin, tg.ducked, wallDist);
       if (!h) {
         const top = tg.origin[2] + (tg.ducked ? 18 : 36), bot = tg.origin[2] - (tg.ducked ? 18 : 36);
         for (let k = 1; k <= 4 && !h; k++) {
@@ -612,6 +633,11 @@ export class Room {
       if (h && (!best || h.t < best.t)) best = { ...h, tg };
     }
     if (best) {
+      if (best.shield) {
+        const at = ev.eye.map((v, i) => r2(v + best.t * ev.dir[i]));
+        this.broadcastEvent({ e: 'block', at, p: best.tg.p.id });
+        return;
+      }
       let dmg = dmgBase;
       if (ev.kind === 'stab') {
         const vy = best.tg.p.yaw * Math.PI / 180;
@@ -664,7 +690,18 @@ export class Room {
       if (def.team && def.team !== p.team) return fail('team');
       if (p.money < def.price) return fail('money');
       const cur = s.slots[def.slot];
-      if (cur && cur.id === what) {
+      if (s.pin || s.thrown || s.plantStart) return fail('busy');
+      if (def.slot === 4) {
+        if ((cur?.counts[what] || 0) >= def.limit) return fail('owned');
+        giveWeapon(s, what);
+      } else if (what === 'shield') {
+        if (hasShield(s)) return fail('owned');
+        if (cur || s.slots[2]?.id === 'elite') return fail('incompatible');
+        giveWeapon(s, what);
+        deploy(s, bestWeapon(s));
+      } else if (hasShield(s) && (def.slot === 1 || what === 'elite')) {
+        return fail('incompatible');
+      } else if (cur && cur.id === what) {
         // already owned: refill ammo
         if (cur.reserve >= def.reserve) return fail('owned');
         cur.reserve = def.reserve;
@@ -712,11 +749,12 @@ export class Room {
     for (const p of this.players.values()) {
       if (p.credit < MAX_CREDIT) p.credit = Math.min(MAX_CREDIT, p.credit + 1);
       if (p.alive) {
-        p.history.push({ t: this.time, o: [p.sim.origin[0], p.sim.origin[1], p.sim.origin[2]], dk: p.sim.usehull === 1 });
+        p.history.push({ t: this.time, o: [p.sim.origin[0], p.sim.origin[1], p.sim.origin[2]], dk: p.sim.usehull === 1, guarded: shieldActive(p.sim), yaw: p.yaw });
         if (p.history.length > 40) p.history.shift();
       }
     }
 
+    this.grenades.step();
     this.updatePhase();
     this.updateItems();
 
@@ -824,7 +862,9 @@ export class Room {
         if (this.time - it.born < 500) continue;
         if (!near(it.pos)) continue;
         const def = WEAPONS[it.item.id];
-        if (!def || p.sim.slots[def.slot]) continue;
+        if (!def || p.sim.slots[def.slot] || p.sim.pin || p.sim.thrown || p.sim.plantStart) continue;
+        if (def.id === 'shield' && p.sim.slots[2]?.id === 'elite') continue;
+        if (def.id === 'elite' && hasShield(p.sim)) continue;
         p.sim.slots[def.slot] = { ...it.item };
         if (p.sim.weapon === 'knife' || (def.slot === 1 && p.sim.weapon !== 'c4' && WEAPONS[p.sim.weapon].slot === 2)) deploy(p.sim, def.id);
         this.items.delete(it.id);
@@ -868,6 +908,10 @@ export class Room {
     if (p.defuser) f |= 256;
     const it = currentItem(s);
     if (it && it.sil) f |= 512;
+    if (hasShield(s) && s.weapon !== 'c4') f |= EQUIPMENT_FLAGS.CARRY;
+    if (s.shieldUp) f |= EQUIPMENT_FLAGS.GUARD;
+    if (s.pin) f |= EQUIPMENT_FLAGS.PIN;
+    if (s.thrown) f |= EQUIPMENT_FLAGS.THROW;
     return f;
   }
 
@@ -885,7 +929,7 @@ export class Room {
     if (b.state === 'planted') { bomb.et = b.explodeAt; bomb.df = b.defuser; bomb.ds = b.defuseStart; bomb.de = b.defuseEnd; }
     if (b.state === 'carried') bomb.c = b.carrier;
     const g = { ph: this.phase, pe: this.phaseEnd, rn: this.round, sc: [this.score[T], this.score[CT]], be: this.buyEnd, b: bomb, wv: this.worldVersion };
-    const shared = JSON.stringify({ tk: this.tick, tm: this.time, pl: bodies, g, ev: this.events });
+    const shared = JSON.stringify({ tk: this.tick, tm: this.time, pl: bodies, gr: this.grenades.snapshot(), g, ev: this.events });
     this.events = [];
     const sharedBody = shared.slice(1, -1);
 

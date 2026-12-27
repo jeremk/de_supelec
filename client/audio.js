@@ -3,6 +3,8 @@
 // (OpenGameArt: "The Free Firearm Sound Library", reload/footstep/glass/melee packs);
 // everything else, and anything not loaded yet, is synthesised.
 
+import { WEAPONS } from '../shared/constants.js';
+
 const SAMPLES = ['ak47', 'm4a1', 'awp', 'mp5', 'glock', 'usp', 'deagle', 'reload_rifle', 'reload_pistol', 'dry', 'deploy',
   'glass', 'explosion', 'knifehit', 'step1', 'step2', 'step3', 'step4', 'step5', 'step6'];
 
@@ -158,10 +160,16 @@ export class Audio {
 
   shot(weapon, pos, silenced = false) {
     if (!this.ready()) return;
+    weapon = WEAPONS[weapon]?.profile || weapon;
     if (silenced) { this.silencedShot(weapon, pos); return; }
     if (this.sample(weapon, pos, { gain: pos ? 1.5 : 0.85 })) return;
     const d = this.out(pos, pos ? 1.6 : 0.9);
     switch (weapon) {
+      case 'shotgun':
+        this.noiseBurst(d, { dur: 0.4, freq: 3500, freqEnd: 180, gain: 1.15 });
+        this.tone(d, { dur: 0.32, freq: 130, freqEnd: 45, gain: 0.98, type: 'triangle' });
+        this.noiseBurst(d, { t0: 0.09, dur: 0.52, type: 'bandpass', freq: 530, q: 0.7, gain: 0.25 });
+        break;
       case 'awp':
         this.noiseBurst(d, { dur: 0.55, freq: 2600, freqEnd: 300, gain: 1.0 });
         this.tone(d, { dur: 0.5, freq: 90, freqEnd: 40, gain: 0.9, type: 'triangle' });
@@ -233,6 +241,7 @@ export class Audio {
 
   reload(pos, weapon) {
     if (!this.ready()) return;
+    weapon = WEAPONS[weapon]?.profile || weapon;
     const pistol = weapon === 'glock' || weapon === 'usp' || weapon === 'deagle';
     if (this.sample(pistol ? 'reload_pistol' : 'reload_rifle', pos, { gain: pos ? 0.9 : 0.6, jitter: 0 })) return;
     const d = this.out(pos, pos ? 0.7 : 0.5);
@@ -317,6 +326,29 @@ export class Audio {
     if (!this.ready()) return;
     const d = this.out(pos, 0.6);
     for (let i = 0; i < 4; i++) this.noiseBurst(d, { t0: i * 0.25, dur: 0.05, type: 'bandpass', freq: 2200, q: 3, gain: 0.7 });
+  }
+
+  utility(kind, pos) {
+    if (!this.ready()) return;
+    const d = this.out(pos, pos ? 0.9 : 0.55);
+    if (kind === 'hegrenade') {
+      this.sample('explosion', pos, { gain: 1.65, rate: 1.18 });
+      this.tone(d, { dur: 0.45, freq: 98, freqEnd: 32, gain: 0.81, type: 'triangle' });
+      this.noiseBurst(d, { dur: 0.73, freq: 3200, freqEnd: 230, gain: 1.1 });
+    } else if (kind === 'flashbang') {
+      this.noiseBurst(d, { dur: 0.37, freq: 5600, freqEnd: 1100, gain: 1.05 });
+      this.tone(d, { dur: 0.15, freq: 430, freqEnd: 116, gain: 0.41, type: 'triangle' });
+    } else if (kind === 'smokegrenade') {
+      this.noiseBurst(d, { dur: 3.8, freq: 3600, freqEnd: 1100, gain: 0.58, type: 'bandpass', q: 1.1 });
+    } else if (kind === 'lob') {
+      this.noiseBurst(d, { dur: 0.29, freq: 1500, freqEnd: 440, gain: 0.24 });
+    } else {
+      const pin = kind === 'pin', block = kind === 'block';
+      this.noiseBurst(d, { dur: pin ? 0.097 : 0.156, freq: pin ? 4300 : 2100, freqEnd: 480, gain: block ? 0.95 : 0.47 });
+      for (const f of pin ? [3100,4500] : block ? [940,1870] : [610,1020]) {
+        this.tone(d, { dur: block ? 0.23 : 0.081, freq:f, freqEnd:f*0.91, gain:0.105, type:'sine' });
+      }
+    }
   }
 
   explosion(pos) {

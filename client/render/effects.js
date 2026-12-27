@@ -151,6 +151,18 @@ export class Effects {
     }
   }
 
+  grenadeBlast(at) {
+    this.sprite(this.flashMat, at, 137, 0.13);
+    for(let i=0;i<14;i++){
+      const v=[Math.random()*172-86,Math.random()*172-86,Math.random()*132];
+      this.sprite(this.fireMat,at,34+Math.random()*41,0.25+Math.random()*0.22,v,96,1.3);
+      this.sprite(this.sparkMat,at,2.6,0.43,v.map(x=>x*2.7),580);
+    }
+    for(let i=0;i<9;i++){
+      this.sprite(this.smokeMat,at,53,1.9,[Math.random()*98-49,Math.random()*98-49,Math.random()*71],-10,1.36);
+    }
+  }
+
   explosion(posQ) {
     for (let i = 0; i < 40; i++) {
       const v = [(Math.random() - 0.5) * 700, (Math.random() - 0.5) * 700, Math.random() * 600];

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Armurerie · de_supelec</title>
+    <link rel="stylesheet" href="./arsenal.css" />
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <header>
+      <svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="16" cy="16" r="11" />
+        <path d="M16 0v10m0 12v10M0 16h10m12 0h10" />
+        <circle cx="16" cy="16" r="1" />
+      </svg>
+      <strong>de_<span>supelec</span></strong>
+      <h1>Armurerie</h1>
+      <a href="/">Jouer <span>↗</span></a>
+    </header>
+    <main>
+      <nav aria-label="Modèles"><div id="list"></div></nav>
+      <section>
+        <div class="top">
+          <div>
+            <p class="label" id="family"></p>
+            <h2 id="name"></h2>
+          </div>
+          <div class="modes">
+            <button id="studio">Modèle 3D</button>
+            <button id="game">Vue en jeu</button>
+          </div>
+        </div>
+        <div id="stage">
+          <canvas aria-label="Modèle interactif"></canvas>
+          <span class="corner tl"></span><span class="corner tr"></span> <span class="corner bl"></span
+          ><span class="corner br"></span>
+          <div class="tools" id="inspection">
+            <button id="reset" title="Recentrer le modèle">↺</button>
+            <button id="out" aria-label="Éloigner">−</button>
+            <button id="in" aria-label="Rapprocher">+</button>
+          </div>
+          <div class="tools" id="actions" hidden><button id="fire">Tirer</button><button id="reload">Recharger</button></div>
+        </div>
+        <div class="caption"><span id="hint"></span><button id="silencer">Silencieux</button></div>
+        <footer>
+          <dl id="specs"></dl>
+          <div class="pages">
+            <button id="prev" aria-label="Modèle précédent">←</button>
+            <output id="count"></output>
+            <button id="next" aria-label="Modèle suivant">→</button>
+          </div>
+        </footer>
+      </section>
+    </main>
+    <script type="module" src="./arsenal.js"></script>
+  </body>
+</html>

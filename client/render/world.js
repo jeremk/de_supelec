@@ -128,6 +128,7 @@ export class WorldRenderer {
     this.textures = new Map();
     this.maxAniso = renderer.capabilities.getMaxAnisotropy();
     this.atlas = buildLightmapAtlas(map);
+    this.lightFloors = [];
   }
 
   // Drawing the textures takes seconds on a phone: pause regularly so the page shows its progress and does not freeze.
@@ -239,6 +240,31 @@ export class WorldRenderer {
   }
 
   // Collect faces for one model into geometry batches keyed by texture.
+  // Read the baked light under the eye, in map coordinates. The bounds
+  // reject nearly all faces before checking the convex polygon. No GPU readback.
+  floorLight(x, y, z) {
+    const { faceInts: I, verts, lighting } = this.map;
+    let best;
+    faces: for (const f of this.lightFloors) {
+      if (f.z >= z || (best && f.z <= best.z) || x < f.x0 || x > f.x1 || y < f.y0 || y > f.y1) continue;
+      const start = I[f.io] * 3, end = start + I[f.io + 1] * 3;
+      let sign = 0;
+      for (let i = start, j = end - 3; i < end; j = i, i += 3) {
+        const side = (verts[i] - x) * (verts[j + 1] - y) - (verts[j] - x) * (verts[i + 1] - y);
+        if (side * sign < 0) continue faces;
+        if (side) sign = Math.sign(side);
+      }
+      best = f;
+    }
+    if (!best) return 1;
+    const { io, lu, lv } = best;
+    const coord = (a, size) => THREE.MathUtils.clamp(Math.round(x * a[0] + y * a[1] + best.z * a[2] + a[3]), 0, size - 1);
+    const w = I[io + 4], h = I[io + 5];
+    const k = I[io + 3] + 3 * (coord(lu, w) + w * coord(lv, h));
+    const value = (lighting[k] + lighting[k + 1] * 2 + lighting[k + 2]) / 4;
+    return 0.27 + 0.94 * THREE.MathUtils.smoothstep(value, 34, 178);
+  }
+
   buildModel(modelIndex, mode, offset) {
     const { faceInts: I, faceFloats: F, verts, textures, models } = this.map;
     const m = models[modelIndex];
@@ -269,6 +295,9 @@ export class WorldRenderer {
       const { photo } = batch, base = batch.pos.length / 3, lp = this.atlas.pos.get(fi);
       const axis = (o) => [F[fo + o], F[fo + o + 1], F[fo + o + 2], F[fo + o + 3]];
       const n = axis(0), s = local?.flat ? [1, 0, 0, 0] : local?.turned ? [0, 1, 0, 0] : axis(3), t = local?.flat ? [0, -1, 0, 0] : local?.turned ? [1, 0, 0, 0] : axis(7), lu = axis(11), lv = axis(15);
+      if (!modelIndex && lp && n[2] > 0.9999) {
+        this.lightFloors.push({ x0: lo[0], x1: hi[0], y0: lo[1], y1: hi[1], z: c[2], lu, lv, io });
+      }
       const on = (a, p) => p[0] * a[0] + p[1] * a[1] + p[2] * a[2] + a[3];
       // tangent frame in three.js space: s axis, and -t axis (v = -t)
       const sl = Math.hypot(s[0], s[1], s[2]) || 1, tl = Math.hypot(t[0], t[1], t[2]) || 1;
@@ -470,6 +499,7 @@ export class WorldRenderer {
       q2t([x, y, fz], tube.position);
       this.group.add(tube);
     }
+    this.viewLights = spots.map((s) => s.point);
     if (spots.length) hangLamps(this.group, spots, detectors, Math.min(8, this.maxAniso));
   }
 
