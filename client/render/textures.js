@@ -502,21 +502,27 @@ G.signLogo = (ctx, w, h, seed, dark = false) => {
   drawSupelecLogo(ctx, (w - lw) / 2, (h - lw * LOGO_ASPECT) / 2, lw, dark ? '#f1efe8' : undefined);
 };
 
-G.signEnjoy = (ctx, w, h, seed, { dark = false, mirror = false, team = false } = {}) => {
-  const bg = dark ? '#141414' : '#ffcf2e';
-  signBase(ctx, w, h, bg, dark ? '#ffcf2e' : '#141414');
-  const fg = dark ? '#ffcf2e' : '#141414';
-  if (team) {
-    text(ctx, 'TEAM', w * 0.5, h * 0.3, h * 0.26, fg, { mirror });
-    text(ctx, 'ENJOY', w * 0.5, h * 0.66, h * 0.4, fg, { mirror });
-  } else {
-    text(ctx, 'ENJOY', w * 0.5, h * 0.5, h * 0.36, fg, { mirror, maxWidth: w * 0.9 });
+// Cork notice board with a few pinned sheets.
+G.corkBoard = (ctx, w, h, seed) => {
+  noiseFill(ctx, w, h, hex('#b98d56'), 0.22, seed, 32, 3);
+  const r = rng(seed);
+  for (let i = 0; i < 9; i++) {
+    const sw = h * (0.16 + r() * 0.1), sh = sw * 1.4;
+    const x = w * (0.05 + i * 0.1) + r() * w * 0.02, y = h * 0.1 + r() * (h * 0.8 - sh);
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.fillRect(x + 2, y + 2, sw, sh);
+    ctx.fillStyle = ['#f4f2ea', '#f4f2ea', '#e9eef2', '#f1e3a8'][Math.floor(r() * 4)];
+    ctx.fillRect(x, y, sw, sh);
+    ctx.fillStyle = 'rgba(60,60,70,0.45)';
+    for (let l = 0; l < 6; l++) ctx.fillRect(x + sw * 0.12, y + sh * (0.16 + l * 0.12), sw * (0.4 + r() * 0.36), Math.max(1, sh * 0.02));
   }
+  frame(ctx, w, h, Math.max(2, h * 0.03), '#d9d5c9');
 };
 
-G.signBearing = (ctx, w, h) => {
-  signBase(ctx, w, h, '#ffffff', '#cccccc');
-  text(ctx, 'BearingPoint', w * 0.5, h * 0.5, h * 0.3, '#2c2c2c', { weight: '700', font: 'Helvetica, Arial, sans-serif', maxWidth: w * 0.9 });
+// Blank white display board.
+G.blankBoard = (ctx, w, h, seed) => {
+  noiseFill(ctx, w, h, hex('#eeebe2'), 0.03, seed, 4, 3);
+  frame(ctx, w, h, Math.max(2, h * 0.03), '#bdb9ae');
 };
 
 G.signClub = (ctx, w, h) => {
@@ -622,12 +628,10 @@ const MAP = {
   ru: (c, w, h) => G.signRU(c, w, h),
   logo: (c, w, h, s) => G.signLogo(c, w, h, s, false),
   logoblak: (c, w, h, s) => G.signLogo(c, w, h, s, true),
-  enjoy: (c, w, h, s) => G.signEnjoy(c, w, h, s, {}),
-  enjoyblak: (c, w, h, s) => G.signEnjoy(c, w, h, s, { dark: true }),
-  enjoymirror: (c, w, h, s) => G.signEnjoy(c, w, h, s, { mirror: true }),
-  enjoyblakmirror: (c, w, h, s) => G.signEnjoy(c, w, h, s, { dark: true, mirror: true }),
-  teamenjoy: (c, w, h, s) => G.signEnjoy(c, w, h, s, { team: true }),
-  bearingpoint: (c, w, h) => G.signBearing(c, w, h),
+  // The original sponsor signs (*enjoy*, bearingpoint) are deliberately not reproduced.
+  teamenjoy: (c, w, h, s) => G.corkBoard(c, w, h, s),
+  bearingpoint: (c, w, h, s) => G.blankBoard(c, w, h, s),
+  ...Object.fromEntries(['enjoy', 'enjoyblak', 'enjoymirror', 'enjoyblakmirror'].map((n) => [n, (c, w, h, s) => G.plaster(c, w, h, s, hex('#e6e0d2'))])),
   clubnain: (c, w, h) => G.signClub(c, w, h),
   score: (c, w, h) => G.signScore(c, w, h),
   horloge: (c, w, h) => G.signClock(c, w, h),

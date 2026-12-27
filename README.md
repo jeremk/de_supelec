@@ -63,7 +63,7 @@ Node ≥ 20. Le port se règle avec `PORT`. En production, mettre `NODE_ENV=prod
 
 ## Crédits et licences
 
-- Map **de_supelec** : map CS 1.6 de 2013, fournie par le propriétaire du dépôt. Les textures WAD d'origine (dont `supelec.wad`) ne sont pas disponibles : les panneaux (Cafet', RU, ENJOY, logo…) sont redessinés en procédural.
+- Map **de_supelec** : map CS 1.6 de 2013, fournie par le propriétaire du dépôt. Les textures WAD d'origine (dont `supelec.wad`) ne sont pas disponibles : les panneaux (Cafet', RU, logo…) sont redessinés en procédural.
 - Matériaux du campus (`client/render/campus.js` : sol en pierre, plafond à lames, panneaux rouges, bois, sol du gymnase) : redessinés en procédural, avec le « Lipdub Supélec 2010 » comme référence visuelle. Aucune image de la vidéo n’est utilisée.
 - Textures photo, **CC0 1.0** :
   - [ambientCG](https://ambientcg.com) : PaintedPlaster017, Tiles043, OfficeCeiling005, Carpet012, WoodFloor051, Concrete034, Metal032 ;
