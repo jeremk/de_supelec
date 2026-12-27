@@ -1,0 +1,79 @@
+// Builds the game's map from the sources:  node tools/map/compile.mjs [--fast]
+//   maps/src/*.map (one file per zone) + maps/textures.json -> maps/de_supelec.dsm
+// --fast skips the bounced light.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { packMap, FACE_INTS, FACE_FLOATS, BRUSH_INTS } from '../../shared/mapdata.js';
+import { readMap } from './mapfile.mjs';
+import { bounds } from './geom.mjs';
+import { toSolid, bevels, visibleFaces, mergeFaces, fixJunctions } from './brushes.mjs';
+import { bake } from './light.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const LUXEL = 16; // game units per lightmap sample
+
+export function build(sources, textures) {
+  const world = { keys: { classname: 'worldspawn', message: 'de_supelec' }, solids: [] };
+  const list = [world];
+  for (const { file, text } of sources) for (const e of readMap(text, file)) {
+    const solids = e.brushes.map((b) => toSolid(b, file));
+    if (e.keys.classname === 'worldspawn' || e.keys.classname === 'func_group') world.solids.push(...solids);
+    else list.push({ keys: e.keys, solids });
+  }
+  const planes = [], brushes = [], brushBounds = [], verts = [], faceInts = [], faceFloats = [], models = [], names = [], entities = [];
+  for (const e of list) {
+    const keys = { ...e.keys };
+    entities.push(keys);
+    if (!e.solids.length) continue;
+    if (e !== world) keys.model = `*${models.length}`;
+    const m = { ...bounds(e.solids.flatMap((s) => [s.mins, s.maxs])), firstbrush: brushes.length / BRUSH_INTS, numbrushes: e.solids.length, firstface: faceInts.length / FACE_INTS, numfaces: 0 };
+    for (const s of e.solids) {
+      const all = [...s.sides, ...bevels(s)];
+      brushes.push(planes.length / 4, all.length, s.sides.length, s.contents);
+      brushBounds.push(...s.mins, ...s.maxs);
+      for (const { n, d } of all) planes.push(...n, d);
+    }
+    for (const f of fixJunctions(mergeFaces(visibleFaces(e.solids)))) {
+      let ti = names.indexOf(f.tex);
+      if (ti < 0) { if (!textures[f.tex]) throw new Error(`texture inconnue : ${f.tex} (à ajouter dans maps/textures.json)`); ti = names.push(f.tex) - 1; }
+      // lightmap grid aligned on the world, so neighbouring faces share their samples
+      const k = f.n.map(Math.abs), ax = k.indexOf(Math.max(...k)), [ua, va] = [[1, 2], [0, 2], [0, 1]][ax];
+      const { mins, maxs } = bounds(f.w);
+      const u0 = Math.floor(mins[ua] / LUXEL + 1e-3), v0 = Math.floor(mins[va] / LUXEL + 1e-3);
+      const w = Math.ceil(maxs[ua] / LUXEL - 1e-3) - u0 + 1, h = Math.ceil(maxs[va] / LUXEL - 1e-3) - v0 + 1;
+      const U = [0, 0, 0, -u0], V = [0, 0, 0, -v0];
+      U[ua] = V[va] = 1 / LUXEL;
+      faceInts.push(verts.length / 3, f.w.length, ti, f.tex.toLowerCase() === 'sky' ? -1 : 0, w, h);
+      faceFloats.push(...f.n, ...f.s, ...f.t, ...U, ...V);
+      verts.push(...f.w.flat());
+      m.numfaces++;
+    }
+    models.push(m);
+  }
+  let ofs = 0;
+  for (let i = 0; i < faceInts.length; i += FACE_INTS) if (faceInts[i + 3] === 0) { faceInts[i + 3] = ofs; ofs += faceInts[i + 4] * faceInts[i + 5] * 3; }
+  const map = {
+    entities, models, textures: names.map((name) => ({ name, width: textures[name].size[0], height: textures[name].size[1] })),
+    planes: Float32Array.from(planes), brushes: Int32Array.from(brushes), brushBounds: Float32Array.from(brushBounds),
+    verts: Float32Array.from(verts), faceInts: Int32Array.from(faceInts), faceFloats: Float32Array.from(faceFloats),
+    lighting: new Uint8Array(ofs).fill(255),
+  };
+  return map;
+}
+
+export function readSources(dir = path.join(ROOT, 'maps', 'src')) {
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.map')).sort().map((f) => ({ file: f, text: fs.readFileSync(path.join(dir, f), 'utf8') }));
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const t0 = Date.now(), s = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
+  const textures = JSON.parse(fs.readFileSync(path.join(ROOT, 'maps', 'textures.json'), 'utf8'));
+  const map = build(readSources(), textures);
+  console.log(`${map.brushes.length / BRUSH_INTS} brosses, ${map.faceInts.length / FACE_INTS} faces, ${map.lighting.length / 3} luxels (${s()})`);
+  await bake(map, textures, { bounces: process.argv.includes('--fast') ? 0 : 1 });
+  const { entities, textures: tex, models, ...arrays } = map;
+  const out = packMap({ entities, textures: tex, models }, arrays);
+  fs.writeFileSync(path.join(ROOT, 'maps', 'de_supelec.dsm'), out);
+  console.log(`maps/de_supelec.dsm : ${(out.length / 1e6).toFixed(1)} Mo (${s()})`);
+}

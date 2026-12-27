@@ -1,7 +1,7 @@
 // de_supelec client: lobby, networking, client-side prediction, interpolation, rendering.
 
 import * as THREE from '/vendor/three.module.js';
-import { parseBSP } from '/shared/bsp.js';
+import { parseMap } from '/shared/mapdata.js';
 import { World } from '/shared/collision.js';
 import {
   TICK_DT, TICK_MS, INTERP_MS, BTN, TEAM, WEAPONS, WEAPON_IDS, RULES, AWP_ZOOM, FOV_DEFAULT, PLAYER_MINS, VIEW_DUCK,
@@ -149,7 +149,7 @@ const effects = new Effects(scene);
 // ------------------------------------------------------------------ state
 
 const S = {
-  bsp: null, world: null, worldRenderer: null, mapReady: false,
+  map: null, world: null, worldRenderer: null, mapReady: false,
   ws: null, connected: false, myId: 0, seed: 0, code: '', name: '',
   team: SPEC, alive: false, everSpawned: false,
   pred: null, prevOrigin: null, prevViewOfs: 28, prevPunch: [0, 0, 0], corr: [0, 0, 0],
@@ -170,7 +170,7 @@ const S = {
 async function loadMap() {
   const ls = $('loadState');
   try {
-    const res = await fetch('/maps/de_supelec.bsp');
+    const res = await fetch('/maps/de_supelec.dsm');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const total = Number(res.headers.get('content-length')) || 0;
     let buf;
@@ -193,11 +193,11 @@ async function loadMap() {
       buf = new Uint8Array(await res.arrayBuffer());
     }
     loadAssets().then(() => { S.rebuildBodies = true; S.rebuildItems = true; }).catch((e) => console.warn('character/weapon models unavailable, using fallback', e));
-    S.bsp = parseBSP(buf);
-    S.world = new World(S.bsp);
+    S.map = parseMap(buf);
+    S.world = new World(S.map);
     S.glass = glassPanes(S.world);
     await new Promise((r) => setTimeout(r, 0));
-    S.worldRenderer = new WorldRenderer(S.bsp, S.world, renderer, (msg) => { ls.textContent = msg; });
+    S.worldRenderer = new WorldRenderer(S.map, S.world, renderer, (msg) => { ls.textContent = msg; });
     scene.add(S.worldRenderer.group);
     S.mapReady = true;
     ls.textContent = 'Map prête.';

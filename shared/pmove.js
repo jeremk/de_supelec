@@ -2,7 +2,7 @@
 // Deterministic: the server and the client run the exact same function on the same commands.
 
 import { BTN, MOVE, PLAYER_MINS, VIEW_STAND, VIEW_DUCK, TICK_DT } from './constants.js';
-import { CONTENTS } from './bsp.js';
+import { CONTENTS } from './mapdata.js';
 
 const STOP_EPSILON = 0.1;
 const MAX_CLIP_PLANES = 5;

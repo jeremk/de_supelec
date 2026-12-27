@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseBSP } from '../shared/bsp.js';
+import { parseMap } from '../shared/mapdata.js';
 import { World } from '../shared/collision.js';
 import { BTN, TICK_DT, WEAPONS } from '../shared/constants.js';
 import { newSimState, simulateCmd, giveWeapon, deploy, currentItem } from '../shared/sim.js';
@@ -13,7 +13,7 @@ import {
 } from '../shared/touch-assist.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const world = new World(parseBSP(fs.readFileSync(path.join(ROOT, 'maps', 'de_supelec.bsp'))));
+const world = new World(parseMap(fs.readFileSync(path.join(ROOT, 'maps', 'de_supelec.dsm'))));
 const glass = glassPanes(world);
 const ctx = { world, boxes: [], frozen: false, seed: 1234 };
 const DEG = Math.PI / 180;

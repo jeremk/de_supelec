@@ -7,7 +7,7 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { parseBSP } from '../shared/bsp.js';
+import { parseMap } from '../shared/mapdata.js';
 import { Room } from './room.js';
 import { TICK_MS } from '../shared/constants.js';
 
@@ -17,20 +17,19 @@ const MAX_ROOMS = 300;
 const ROOM_IDLE_MS = 2 * 60 * 1000;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-const bspBytes = fs.readFileSync(path.join(ROOT, 'maps', 'de_supelec.bsp'));
-const bsp = parseBSP(bspBytes);
+const map = parseMap(fs.readFileSync(path.join(ROOT, 'maps', 'de_supelec.dsm')));
 
 // ------------------------------------------------------------------ static files
 
 const STATIC = {
   '/': 'client/index.html',
   '/vendor/three.module.js': 'node_modules/three/build/three.module.min.js',
-  '/maps/de_supelec.bsp': 'maps/de_supelec.bsp',
+  '/maps/de_supelec.dsm': 'maps/de_supelec.dsm',
 };
 const ALLOWED_DIRS = ['client', 'shared'];
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.bsp': 'application/octet-stream', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
+  '.dsm': 'application/octet-stream', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
   '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.wav': 'audio/wav',
   '.webmanifest': 'application/manifest+json',
 };
@@ -89,7 +88,7 @@ const server = http.createServer((req, res) => {
     'content-type': f.type,
     etag: f.etag,
     // code always revalidates (ETag -> 304); heavy immutable-ish assets may be cached for an hour
-    'cache-control': /\.(jpg|png|glb|bsp|wav)$/.test(url.pathname) ? 'public, max-age=3600' : 'no-cache',
+    'cache-control': /\.(jpg|png|glb|wav)$/.test(url.pathname) ? 'public, max-age=3600' : 'no-cache',
     'x-content-type-options': 'nosniff',
   };
   if (url.pathname === '/') {
@@ -183,7 +182,7 @@ wss.on('connection', (ws) => {
         if (rooms.size >= MAX_ROOMS) return send({ t: 'error', k: 'full' });
         const code = newCode();
         if (!code) return send({ t: 'error', k: 'full' });
-        room = new Room(code, bsp);
+        room = new Room(code, map);
         rooms.set(code, room);
       } else if (msg.t === 'join') {
         const code = normalizeCode(msg.code);

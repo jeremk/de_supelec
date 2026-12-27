@@ -1,6 +1,6 @@
 # de_supelec
 
-Un Counter-Strike-like multijoueur qui tourne dans le navigateur, sur la map **de_supelec** (map CS 1.6, BSP v30, 2013).
+Un Counter-Strike-like multijoueur qui tourne dans le navigateur, sur la map **de_supelec** (d'après une map CS 1.6 de 2013).
 On crée une partie, on envoie le lien (ou le code à 5 caractères) et les autres rejoignent. Il n'y a rien à installer.
 
 ## Jouer
@@ -53,13 +53,27 @@ Node ≥ 20. Le port se règle avec `PORT`. En production, mettre `NODE_ENV=prod
 ## Architecture
 
 - `shared/` est exécuté à l'identique par le serveur et par le navigateur :
-  - `bsp.js` : parseur BSP v30 GoldSrc (entités, hulls, lightmaps, avec correction des écarts d'un luxel du compilateur).
-  - `collision.js` : traces dans les clip hulls (portage de `SV_RecursiveHullCheck`), brush entities, échelles, sites de bombe.
+  - `mapdata.js` : lecture de la map compilée.
+  - `collision.js` : déplacement d'une boîte de joueur ou d'une balle à travers les brosses convexes de la map, objets, échelles, sites de bombe.
   - `pmove.js` : mouvement joueur porté de `pm_shared` (HL/CS 1.6) : friction, air-strafe, marches, accroupi, échelles, stamina du saut.
   - `touch-assist.js` : aides tactiles (manche virtuel, tir automatique, aide à la visée), utilisées par le client seul ; le serveur ne fait pas de différence entre les joueurs.
   - `sim.js` : simulation par commande (mouvement et armes) avec la dispersion, le recul (`KickBack`) et la précision de CS 1.6, sur un aléa partagé.
 - `server/` : serveur autoritaire à 64 ticks/s, salles par code, snapshots à 32 Hz, **lag compensation** (rembobinage jusqu'à 400 ms), anti speed-hack (crédit de commandes), règles de manche, bombe et économie.
-- `client/` : `touch.js` pour les commandes tactiles, three.js, prédiction côté client avec réconciliation, interpolation des autres joueurs (100 ms), lightmaps d'origine de la map, matériaux photo (normal et roughness maps), bloom, tone mapping ACES, MSAA, personnages animés, sons réels (enregistrements CC0) et synthétisés (WebAudio).
+- `client/` : `touch.js` pour les commandes tactiles, three.js, prédiction côté client avec réconciliation, interpolation des autres joueurs (100 ms), lightmaps précalculées, matériaux photo (normal et roughness maps), bloom, tone mapping ACES, MSAA, personnages animés, sons réels (enregistrements CC0) et synthétisés (WebAudio).
+
+## Modifier la map
+
+La map est à nous : ses sources sont dans `maps/src/`, un fichier `.map` par zone (format Valve 220, qui s'ouvre dans [TrenchBroom](https://trenchbroom.github.io) avec le profil Half-Life). On ajoute une zone en ajoutant un fichier.
+
+```bash
+npm run map                          # recompile maps/src/ en maps/de_supelec.dsm (30 s, lumière comprise)
+node tools/map/compile.mjs --fast    # idem sans la lumière indirecte
+```
+
+- Unités : 1 ≈ 1 pouce. Étages à z = 17 et z = 237. Une texture nouvelle se déclare dans `maps/textures.json` (taille) et se dessine dans `client/render/materials.js` ou `textures.js`.
+- Côtés jamais visibles : texture `NULL`. Murs invisibles pour les joueurs seulement : `clip`. Lampes : entités `light`.
+- `test/map.test.mjs` vérifie que la map compilée est à jour, qu'elle n'a pas de trou et que les escaliers et les salles se parcourent.
+- `maps/original/de_supelec.bsp` est la map de 2013 ; `tools/map/decompile.mjs` en a tiré les premières sources.
 
 ## Crédits et licences
 

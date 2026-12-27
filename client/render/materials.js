@@ -43,32 +43,14 @@ export const PHOTO = {
 export const FLOOR_Z = 17, STOREY = 220;
 Object.assign(PHOTO.c3a2a_tnk1b, { band: [35, 42], bandColor: [0.5, 0.47, 0.38] }); // pale handrail of the blue walls
 
-// The gym reuses the building's generic wall and carpet textures: tell its surfaces apart by position.
 // Colours of the real gym: brick-red floor, pale walls, ochre goal panels and gallery fronts.
-export const GYM = { x0: -576, x1: 669, y0: 1100, y1: 3626, courtY0: 1148, courtY1: 3200, floor: 16 };
-const OCHRE = [0.6, 0.33, 0.035];
-const gallery = { band: [140, STOREY], bandColor: OCHRE };
-const GYM_SIDE = { key: 'gymSide', id: 'PaintedPlaster017', size: 128, tint: [0.98, 0.86, 0.74], normal: 0.2, spec: 0.1, ...gallery };
-const GYM_END = { key: 'gymEnd', id: 'woodPanel', size: 96, tint: [1.05, 1, 1], normal: 0.7, spec: 0.25, ...gallery };
-const GYM_OCHRE = { key: 'gymOchre', id: 'PaintedPlaster017', size: 128, tint: [0.95, 0.52, 0.055], normal: 0.2, spec: 0.15 };
-const GYM_FLOOR = { id: 'sportsFloor', size: 160, tint: [1, 1, 1], normal: 0.5, spec: 0.6 };
-
-function gymSurface(name, [x, y], top) {
-  if (x < GYM.x0 - 2 || x > GYM.x1 + 2 || y < GYM.y0 || y > GYM.y1 + 2) return null;
-  const end = Math.abs(y - GYM.courtY0) < 3 || Math.abs(y - GYM.courtY1) < 3;
-  const side = (Math.abs(x - GYM.x0) < 3 || Math.abs(x - GYM.x1) < 3) && y < GYM.courtY1 + 10;
-  const low = top < FLOOR_Z + STOREY + 2;
-  if (name === 'tk_fabricblu') return GYM_FLOOR;
-  if (name === 'enjoyblakmirror') return end ? GYM_OCHRE : null;
-  if (name === 'generic99') return (end && (low || (x > -170 && x < 245))) || (side && low) ? GYM_OCHRE : null;
-  if (name === 'fifties_wall03' && low) return end ? GYM_END : side || top < FLOOR_Z + STOREY - 8 ? GYM_SIDE : null;
-  return null;
-}
-
-// Material of a face: name is the base texture name, c its centre, top its highest point (game units).
-export function surfaceFor(name, c, top) {
-  return gymSurface(name, c, top) || PHOTO[name];
-}
+const gallery = { band: [140, STOREY], bandColor: [0.6, 0.33, 0.035] };
+Object.assign(PHOTO, {
+  gym_side: { id: 'PaintedPlaster017', size: 128, tint: [0.98, 0.86, 0.74], normal: 0.2, spec: 0.1, ...gallery },
+  gym_end: { id: 'woodPanel', size: 96, tint: [1.05, 1, 1], normal: 0.7, spec: 0.25, ...gallery },
+  gym_ochre: { id: 'PaintedPlaster017', size: 128, tint: [0.95, 0.52, 0.055], normal: 0.2, spec: 0.15 },
+  gym_floor: { id: 'sportsFloor', size: 160, tint: [1, 1, 1], normal: 0.5, spec: 0.6 },
+});
 
 const loader = new THREE.TextureLoader();
 const cache = new Map();

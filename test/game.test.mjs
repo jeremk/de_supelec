@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseBSP, computeLightmapLayout } from '../shared/bsp.js';
+import { parseMap, FACE_INTS } from '../shared/mapdata.js';
 import { World } from '../shared/collision.js';
 import { Room } from '../server/room.js';
 import { BTN, TEAM, TICK_MS, RULES, WEAPONS } from '../shared/constants.js';
@@ -12,7 +12,7 @@ import { newSimState, simulateCmd, cloneSimState, giveWeapon, deploy, packSimSta
 import { newPlayerState, playerMove, moveFromButtons } from '../shared/pmove.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const bsp = parseBSP(fs.readFileSync(path.join(ROOT, 'maps', 'de_supelec.bsp')));
+const map = parseMap(fs.readFileSync(path.join(ROOT, 'maps', 'de_supelec.dsm')));
 
 function fakeWs() {
   return { readyState: 1, bufferedAmount: 0, msgs: [], send(m) { this.msgs.push(m); } };
@@ -29,7 +29,7 @@ function aimAt(from, to) {
 
 // Drive the room to a live round with players a (T) and b (CT).
 function liveRoom() {
-  const room = new Room('TEST1', bsp);
+  const room = new Room('TEST1', map);
   const a = room.addPlayer(fakeWs(), 'Alice');
   const b = room.addPlayer(fakeWs(), 'Bob');
   room.setTeam(a, 'T');
@@ -49,24 +49,20 @@ function cmd(room, p, { buttons = 0, pitch = 0, yaw = 0, slot = 0, rt = null } =
   room.handleCmds(p, [[s, pitch, yaw, buttons, slot, rt ?? room.time]]);
 }
 
-test('BSP parses and lightmap layout matches the lighting lump', () => {
-  assert.equal(bsp.version, 30);
-  assert.equal(bsp.faces.length, 11035);
-  const layout = computeLightmapLayout(bsp);
-  const lit = bsp.faces.map((f, i) => i).filter((i) => bsp.faces[i].lightofs >= 0 && bsp.faces[i].styles[0] !== 255);
-  assert.equal(lit.filter((i) => !layout[i]).length, 0, 'every lit face gets a lightmap');
-  // sizes now match the stored gaps for every face but the last one
-  const sorted = [...lit].sort((x, y) => bsp.faces[x].lightofs - bsp.faces[y].lightofs);
-  let bad = 0;
-  for (let k = 0; k < sorted.length - 1; k++) {
-    const info = layout[sorted[k]];
-    if (bsp.faces[sorted[k + 1]].lightofs - bsp.faces[sorted[k]].lightofs !== info.width * info.height * 3) bad++;
+test('the compiled map loads and every face has its light', () => {
+  const I = map.faceInts;
+  assert.ok(I.length / FACE_INTS > 5000);
+  let end = 0;
+  for (let i = 0; i < I.length; i += FACE_INTS) {
+    if (I[i + 3] < 0) { assert.equal(map.textures[I[i + 2]].name.toLowerCase(), 'sky'); continue; }
+    assert.equal(I[i + 3], end);
+    end += I[i + 4] * I[i + 5] * 3;
   }
-  assert.equal(bad, 0);
+  assert.equal(end, map.lighting.length);
 });
 
 test('every spawn point drops onto solid ground and is not stuck', () => {
-  const w = new World(bsp);
+  const w = new World(map);
   for (const team of [1, 2]) {
     assert.ok(w.spawns[team].length >= 5);
     for (const sp of w.spawns[team]) {
@@ -81,7 +77,7 @@ test('every spawn point drops onto solid ground and is not stuck', () => {
 });
 
 test('movement: walls block, max speed is respected, ducking lowers the hull', () => {
-  const w = new World(bsp);
+  const w = new World(map);
   const sp = w.spawns[2][0];
   const ps = newPlayerState();
   ps.origin = [...sp.origin];
@@ -104,7 +100,7 @@ test('movement: walls block, max speed is respected, ducking lowers the hull', (
 });
 
 test('jumping reaches ~45 units and lands', () => {
-  const w = new World(bsp);
+  const w = new World(map);
   const sp = w.spawns[1][0];
   const ps = newPlayerState();
   ps.origin = [...sp.origin];
@@ -132,7 +128,7 @@ test('round flow: warmup -> commencing -> freeze -> live, bomb handed to a terro
 });
 
 test('freeze time blocks movement, live allows it', () => {
-  const room = new Room('TEST2', bsp);
+  const room = new Room('TEST2', map);
   const a = room.addPlayer(fakeWs(), 'A');
   const b = room.addPlayer(fakeWs(), 'B');
   room.setTeam(a, 'T'); room.setTeam(b, 'CT');
@@ -202,7 +198,7 @@ test('the first pistol shot is as accurate after spawning as after drawing the g
 });
 
 test('friendly fire is off and armor absorbs damage', () => {
-  const room = new Room('TEST3', bsp);
+  const room = new Room('TEST3', map);
   const a = room.addPlayer(fakeWs(), 'A');
   const c = room.addPlayer(fakeWs(), 'C');
   const b = room.addPlayer(fakeWs(), 'B');
@@ -218,7 +214,7 @@ test('friendly fire is off and armor absorbs damage', () => {
 
 test('bomb: plant in site A, then CT defuses for the win', () => {
   const { room, a, b } = liveRoom();
-  const site = room.world.bombTargets[0];
+  const site = room.world.bombTargets.find((b) => b.mins[1] > 0); // the gym
   // find a standing spot inside site A
   let spot = null;
   for (let x = site.mins[0] + 20; x < site.maxs[0] && !spot; x += 16) {

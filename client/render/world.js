@@ -1,10 +1,10 @@
-// Builds three.js meshes from the BSP: textured, lightmapped (baked GoldSrc lightmaps) and
+// Builds three.js meshes from the compiled map: textured, lightmapped and
 // grouped per material. Brush entities get their own meshes (breakable glass can disappear).
 
 import * as THREE from '/vendor/three.module.js';
-import { computeLightmapLayout } from '/shared/bsp.js';
-import { generateTexture, isNoDraw, isSky, baseTextureName, drawSupelecLogo, drawMural, LOGO_ASPECT } from './textures.js';
-import { surfaceFor, photoMaterial, FLOOR_Z, STOREY, GYM } from './materials.js';
+import { FACE_INTS, FACE_FLOATS } from '/shared/mapdata.js';
+import { generateTexture, isSky, baseTextureName, drawSupelecLogo, drawMural, LOGO_ASPECT } from './textures.js';
+import { PHOTO, photoMaterial, FLOOR_Z, STOREY } from './materials.js';
 
 // Quake (x fwd, y left, z up) -> three (x, y up, z = -y)
 export function q2t(v, out = new THREE.Vector3()) { return out.set(v[0], v[2], -v[1]); }
@@ -22,6 +22,7 @@ const WALL_LOGOS = [
 
 // Wall panel of the hall that carried the mural (the map's own dark panel): x range, plane y, z range.
 const MURAL = { x: [64, 439], y: -1098, z: [237, 378] };
+const GYM = { courtY0: 1148, courtY1: 3200, floor: 16 };
 // Room with the blue walls: one continuous neon frame hangs over it. x0, y0, x1, y1, height.
 const NEON_FRAME = [-1331, 634, -875, 1148, 386];
 
@@ -133,10 +134,14 @@ void main() {
   gl_FragColor = vec4(c * skyIntensity, 1.0);
 }`;
 
-function buildLightmapAtlas(bsp, layout) {
+function buildLightmapAtlas(map) {
   // Shelf packing with a 1-luxel border around each block (edge replicated) to avoid bleeding.
   const blocks = [];
-  layout.forEach((info, fi) => { if (info) blocks.push({ fi, w: info.width, h: info.height }); });
+  const I = map.faceInts;
+  for (let fi = 0; fi < I.length / FACE_INTS; fi++) {
+    const o = fi * FACE_INTS;
+    if (I[o + 3] >= 0) blocks.push({ fi, ofs: I[o + 3], w: I[o + 4], h: I[o + 5] });
+  }
   blocks.sort((a, b) => b.h - a.h || b.w - a.w);
   let x = 4, y = 0, rowH = 4; // first 4x4 is a white block for unlit faces
   const pos = new Map();
@@ -150,17 +155,15 @@ function buildLightmapAtlas(bsp, layout) {
   const H = Math.max(4, Math.ceil((y + rowH) / 4) * 4);
   const data = new Uint8Array(ATLAS_W * H * 4);
   for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) data.set([255, 255, 255, 255], (j * ATLAS_W + i) * 4);
-  const L = bsp.lighting;
+  const L = map.lighting;
   for (const b of blocks) {
-    const info = layout[b.fi];
-    const face = bsp.faces[b.fi];
     const p = pos.get(b.fi);
-    const w = info.width, h = info.height;
+    const { w, h } = b;
     for (let j = -1; j <= h; j++) {
       const sj = Math.min(h - 1, Math.max(0, j));
       for (let i = -1; i <= w; i++) {
         const si = Math.min(w - 1, Math.max(0, i));
-        const src = face.lightofs + (sj * w + si) * 3;
+        const src = b.ofs + (sj * w + si) * 3;
         const dst = ((p.y + j) * ATLAS_W + (p.x + i)) * 4;
         data[dst] = L[src]; data[dst + 1] = L[src + 1]; data[dst + 2] = L[src + 2]; data[dst + 3] = 255;
       }
@@ -171,14 +174,14 @@ function buildLightmapAtlas(bsp, layout) {
   tex.minFilter = THREE.LinearFilter;
   tex.generateMipmaps = false;
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace; // GoldSrc lightmaps are gamma encoded
+  tex.colorSpace = THREE.SRGBColorSpace; // lightmaps are gamma encoded
   tex.needsUpdate = true;
   return { tex, pos, H };
 }
 
 export class WorldRenderer {
-  constructor(bsp, world, renderer, onProgress = () => {}) {
-    this.bsp = bsp;
+  constructor(map, world, renderer, onProgress = () => {}) {
+    this.map = map;
     this.world = world;
     this.group = new THREE.Group();
     this.breakableMeshes = new Map(); // brushEnt index -> Object3D
@@ -192,31 +195,17 @@ export class WorldRenderer {
     this.textures = new Map();
     this.maxAniso = renderer.capabilities.getMaxAnisotropy();
     onProgress('Calcul des lightmaps…');
-    const layout = computeLightmapLayout(bsp);
-    this.layout = layout;
-    const atlas = buildLightmapAtlas(bsp, layout);
-    this.atlas = atlas;
+    this.atlas = buildLightmapAtlas(map);
     onProgress('Génération des textures…');
     this.build();
   }
 
-  texture(mi, photo) {
-    const key = mi + (photo ? photo.key || photo.id : '');
-    let t = this.textures.get(key);
+  texture(mi) {
+    let t = this.textures.get(mi);
     if (t) return t;
-    const mt = this.bsp.textures[mi];
-    let canvasInfo;
-    if (mt.pixels) {
-      const cv = document.createElement('canvas');
-      cv.width = mt.width; cv.height = mt.height;
-      const ctx = cv.getContext('2d');
-      const img = ctx.createImageData(mt.width, mt.height);
-      img.data.set(mt.pixels);
-      ctx.putImageData(img, 0, 0);
-      canvasInfo = { canvas: cv, transparent: mt.name.startsWith('{'), light: mt.name.includes('~') };
-    } else {
-      canvasInfo = generateTexture(mt.name, mt.width, mt.height);
-    }
+    const mt = this.map.textures[mi];
+    const photo = PHOTO[baseTextureName(mt.name)];
+    const canvasInfo = generateTexture(mt.name, mt.width, mt.height);
     const tex = new THREE.CanvasTexture(canvasInfo.canvas);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -229,7 +218,7 @@ export class WorldRenderer {
       const pm = photoMaterial(photo.id, Math.min(8, this.maxAniso));
       t.tex = pm.color; t.normal = pm.normal; t.rough = pm.rough;
     }
-    this.textures.set(key, t);
+    this.textures.set(mi, t);
     return t;
   }
 
@@ -270,90 +259,46 @@ export class WorldRenderer {
 
   // Collect faces for one model into geometry batches keyed by texture.
   buildModel(modelIndex, mode, offset) {
-    const bsp = this.bsp;
-    const m = bsp.models[modelIndex];
+    const { faceInts: I, faceFloats: F, verts, textures, models } = this.map;
+    const m = models[modelIndex];
     const batches = new Map();
     const skyBatch = { pos: [], idx: [] };
     for (let fi = m.firstface; fi < m.firstface + m.numfaces; fi++) {
-      const face = bsp.faces[fi];
-      const ti = bsp.texinfo[face.texinfo];
-      const mt = bsp.textures[ti.miptex];
-      if (!mt) continue;
-      const name = mt.name;
-      const info = this.layout[fi];
-      const indices = info ? info.indices : null;
-      const verts = indices || (() => {
-        const out = [];
-        for (let i = 0; i < face.numedges; i++) {
-          const se = bsp.surfedges[face.firstedge + i];
-          out.push(se >= 0 ? bsp.edges[se * 2] : bsp.edges[-se * 2 + 1]);
-        }
-        return out;
-      })();
-      if (verts.length < 3) continue;
+      const io = fi * FACE_INTS, fo = fi * FACE_FLOATS;
+      const count = I[io + 1], mi = I[io + 2], mt = textures[mi];
+      const at = (k) => [verts[(I[io] + k) * 3], verts[(I[io] + k) * 3 + 1], verts[(I[io] + k) * 3 + 2]];
+      const pts = Array.from({ length: count }, (_, k) => at(k));
+      // fan around the centre: corners added on the edges to meet the neighbours make no flat triangle
+      const c = [0, 1, 2].map((k) => pts.reduce((t, p) => t + p[k], 0) / count);
+      const fan = (idx, base) => { for (let k = 0; k < count; k++) idx.push(base + count, base + k, base + (k + 1) % count); };
+      pts.push(c);
 
-      // Winding: make triangle normals agree with the face plane normal. GoldSrc faces often start
-      // with collinear vertices (edge splits), so use the whole polygon's Newell normal, not the
-      // first triangle (whose sign is noise when it is degenerate -> culled faces = holes).
-      const pn = face.planenum * 3;
-      const sgn = face.side ? -1 : 1;
-      const nx = bsp.planeNormals[pn] * sgn, ny = bsp.planeNormals[pn + 1] * sgn, nz = bsp.planeNormals[pn + 2] * sgn;
-      const V = (k) => [bsp.vertices[verts[k] * 3] + offset[0], bsp.vertices[verts[k] * 3 + 1] + offset[1], bsp.vertices[verts[k] * 3 + 2] + offset[2]];
-      let cx = 0, cy = 0, cz = 0;
-      for (let k = 0; k < verts.length; k++) {
-        const p = V(k), q = V((k + 1) % verts.length);
-        cx += (p[1] - q[1]) * (p[2] + q[2]);
-        cy += (p[2] - q[2]) * (p[0] + q[0]);
-        cz += (p[0] - q[0]) * (p[1] + q[1]);
-      }
-      const flip = cx * nx + cy * ny + cz * nz < 0;
-
-      if (isSky(name)) {
+      if (isSky(mt.name)) {
         const base = skyBatch.pos.length / 3;
-        for (let k = 0; k < verts.length; k++) { const p = V(k); skyBatch.pos.push(p[0], p[2], -p[1]); }
-        for (let k = 1; k < verts.length - 1; k++) {
-          if (flip) skyBatch.idx.push(base, base + k + 1, base + k); else skyBatch.idx.push(base, base + k, base + k + 1);
-        }
+        for (const p of pts) skyBatch.pos.push(p[0] + offset[0], p[2] + offset[2], -(p[1] + offset[1]));
+        fan(skyBatch.idx, base);
         continue;
       }
-      if (isNoDraw(name)) continue;
-
-      const centre = [0, 0];
-      let top = -Infinity;
-      for (let k = 0; k < verts.length; k++) { const p = V(k); centre[0] += p[0] / verts.length; centre[1] += p[1] / verts.length; top = Math.max(top, p[2]); }
-      const photo = surfaceFor(baseTextureName(name), centre, top);
-      const key = ti.miptex + (photo ? photo.key || photo.id : '');
-      let batch = batches.get(key);
-      if (!batch) { batch = { mi: ti.miptex, photo, pos: [], uv: [], lm: [], idx: [], nrm: [], ts: [], tt: [] }; batches.set(key, batch); }
-      const base = batch.pos.length / 3;
-      const lp = info ? this.atlas.pos.get(fi) : null;
+      let batch = batches.get(mi);
+      if (!batch) { batch = { mi, photo: PHOTO[baseTextureName(mt.name)], pos: [], uv: [], lm: [], idx: [], nrm: [], ts: [], tt: [] }; batches.set(mi, batch); }
+      const { photo } = batch, base = batch.pos.length / 3, lp = this.atlas.pos.get(fi);
+      const axis = (o) => [F[fo + o], F[fo + o + 1], F[fo + o + 2], F[fo + o + 3]];
+      const n = axis(0), s = axis(3), t = axis(7), lu = axis(11), lv = axis(15);
+      const on = (a, p) => p[0] * a[0] + p[1] * a[1] + p[2] * a[2] + a[3];
       // tangent frame in three.js space: s axis, and -t axis (v = -t)
-      const sl = Math.hypot(ti.s[0], ti.s[1], ti.s[2]) || 1, tl = Math.hypot(ti.t[0], ti.t[1], ti.t[2]) || 1;
+      const sl = Math.hypot(s[0], s[1], s[2]) || 1, tl = Math.hypot(t[0], t[1], t[2]) || 1;
       // Photo materials tile by real-world size, so undo the mapper's per-face texture scale for them.
       const su = photo ? 1 / sl : 1, tu = photo ? 1 / tl : 1;
-      const tsx = ti.s[0] / sl, tsy = ti.s[2] / sl, tsz = -ti.s[1] / sl;
-      const ttx = -ti.t[0] / tl, tty = -ti.t[2] / tl, ttz = ti.t[1] / tl;
-      for (let k = 0; k < verts.length; k++) {
-        const vi = verts[k];
-        const x = bsp.vertices[vi * 3], y = bsp.vertices[vi * 3 + 1], z = bsp.vertices[vi * 3 + 2];
-        const s = x * ti.s[0] + y * ti.s[1] + z * ti.s[2] + ti.s[3];
-        const t = x * ti.t[0] + y * ti.t[1] + z * ti.t[2] + ti.t[3];
-        batch.pos.push(x + offset[0], z + offset[2], -(y + offset[1]));
-        batch.uv.push((s * su) / mt.width, (-t * tu) / mt.height);
-        batch.nrm.push(nx, nz, -ny);
-        batch.ts.push(tsx, tsy, tsz);
-        batch.tt.push(ttx, tty, ttz);
-        if (lp) {
-          const lu = (lp.x + (s - info.texturemins[0] + 8) / 16) / ATLAS_W;
-          const lv = (lp.y + (t - info.texturemins[1] + 8) / 16) / this.atlas.H;
-          batch.lm.push(lu, lv);
-        } else {
-          batch.lm.push(2 / ATLAS_W, 2 / this.atlas.H);
-        }
+      for (const p of pts) {
+        batch.pos.push(p[0] + offset[0], p[2] + offset[2], -(p[1] + offset[1]));
+        batch.uv.push((on(s, p) * su) / mt.width, (-on(t, p) * tu) / mt.height);
+        batch.nrm.push(n[0], n[2], -n[1]);
+        batch.ts.push(s[0] / sl, s[2] / sl, -s[1] / sl);
+        batch.tt.push(-t[0] / tl, -t[2] / tl, t[1] / tl);
+        if (lp) batch.lm.push((lp.x + on(lu, p) + 0.5) / ATLAS_W, (lp.y + on(lv, p) + 0.5) / this.atlas.H);
+        else batch.lm.push(2 / ATLAS_W, 2 / this.atlas.H);
       }
-      for (let k = 1; k < verts.length - 1; k++) {
-        if (flip) batch.idx.push(base, base + k + 1, base + k); else batch.idx.push(base, base + k, base + k + 1);
-      }
+      fan(batch.idx, base);
     }
 
     const group = new THREE.Group();
@@ -368,7 +313,7 @@ export class WorldRenderer {
       g.setIndex(batch.idx);
       g.computeBoundingSphere();
       g.computeBoundingBox();
-      const tex = this.texture(batch.mi, batch.photo);
+      const tex = this.texture(batch.mi);
       const mesh = new THREE.Mesh(g, this.material(tex, mode));
       mesh.userData.ceiling = tex.photo?.id === 'slatCeiling';
       if (typeof mode === 'object') mesh.renderOrder = 2;
@@ -418,7 +363,7 @@ export class WorldRenderer {
     const [fx0, fy0, fx1, fy1, fz] = NEON_FRAME;
     this.group.updateMatrixWorld(true);
     const ceilings = this.group.children[0].children.filter((m) => m.userData.ceiling);
-    for (const e of this.bsp.entities) {
+    for (const e of this.map.entities) {
       if (e.classname !== 'light' || !e.origin) continue;
       const o = typeof e.origin === 'string' ? e.origin.split(' ').map(Number) : e.origin;
       ray.set(q2t(o, at), up);
