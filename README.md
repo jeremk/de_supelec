@@ -71,7 +71,7 @@ node tools/map/compile.mjs --fast    # idem sans la lumière indirecte
 ```
 
 - Unités : 1 ≈ 1 pouce. Étages à z = 17 et z = 237. Une texture nouvelle se déclare dans `maps/textures.json` (taille) et se dessine dans `client/render/materials.js` ou `textures.js`.
-- Côtés jamais visibles : texture `NULL`. Murs invisibles pour les joueurs seulement : `clip`. Lampes : entités `light`.
+- Côtés jamais visibles : texture `NULL`. Murs invisibles pour les joueurs seulement : `clip`. Meubles : entité `func_detail`. Lampes : entités `light` ; soleil et ciel : `light_environment`.
 - `test/map.test.mjs` vérifie que la map compilée est à jour, qu'elle n'a pas de trou et que les escaliers et les salles se parcourent.
 - `maps/original/de_supelec.bsp` est la map de 2013 ; `tools/map/decompile.mjs` en a tiré les premières sources.
 

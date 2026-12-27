@@ -73,6 +73,24 @@ const RECIPES = {
   redPanel() { return panel([182, 66, 30], 31, 2, 0.35, 0.05); },
   olivePanel() { return panel([150, 138, 66], 33, 2, 0.35, 0.06); },
   ochrePanel() { return panel([206, 118, 36], 35, 2, 0.35, 0.05); },
+  creamPanel() { return panel([232, 224, 200], 37, 2, 0.4, 0.03); },
+  // Pale wood boards laid level: walls of the big lecture theatre.
+  paleWood() {
+    const n = 8, r = rng(71), tone = Array.from({ length: n }, r), off = Array.from({ length: n }, r), fig = noise(73, 2, 40, 4), fine = noise(75, 6, 128, 2);
+    return (u, v) => {
+      const y = v * n, j = Math.floor(y), f = y - j, joint = clamp01(Math.min(f, 1 - f) * N / n / 1.5);
+      const t = (0.9 + tone[j] * 0.1 + (fig((u + off[j]) % 1, v) - 0.5) * 0.16 + (fine(u, v) - 0.5) * 0.06) * mix(0.72, 1, joint);
+      return [226 * t, 186 * t, 128 * t, joint, 0.42];
+    };
+  },
+  // Mown grass seen from the windows.
+  grass() {
+    const patch = noise(81, 4, 4, 4), blade = noise(83, 96, 96, 2);
+    return (u, v) => {
+      const t = 0.7 + (patch(u, v) - 0.5) * 0.5 + (blade(u, v) - 0.5) * 0.7;
+      return [98 * t, 122 * t, 52 * t, blade(u, v), 0.95];
+    };
+  },
   // Dark polished floor of the teaching corridors, in large tiles with barely visible joints.
   darkFloor() {
     const n = 4, tone = Array.from({ length: n * n }, rng(61)), wear = noise(63, 3, 3, 4), speck = noise(65, 96, 96, 2);

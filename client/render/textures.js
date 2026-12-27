@@ -453,11 +453,60 @@ function signBase(ctx, w, h, bg, border = '#222') {
   frame(ctx, w, h, Math.max(2, Math.min(w, h) * 0.04), border);
 }
 
-G.signCafet = (ctx, w, h) => {
-  signBase(ctx, w, h, '#2b3a55', '#c9a227');
-  text(ctx, "CAFET'", w * 0.5, h * 0.52, h * 0.62, '#f2d36b', { shadow: '#0008' });
-};
 
+// Shelves full of books: five boards, spines of random widths, heights and colours, a few gaps and leaning books.
+G.books = (ctx, w, h, seed) => {
+  const r = rng(seed), rows = 5, H = h / rows, board = h * 0.022;
+  const inks = ['#7d2f2a', '#2f4a72', '#c9b98a', '#3d6045', '#d8d2c2', '#a8752e', '#51606b', '#8c3b52', '#e0c04a', '#27323c', '#b7462f', '#6f8fae'];
+  ctx.fillStyle = '#4a4034'; ctx.fillRect(0, 0, w, h);
+  for (let j = 0; j < rows; j++) {
+    const y1 = (j + 1) * H - board, room = H - board;
+    for (let x = w * 0.012; x < w * 0.985;) {
+      if (r() < 0.05) { x += w * (0.02 + r() * 0.05); continue; }
+      const bw = w * (0.008 + r() * 0.014), bh = room * (0.62 + r() * 0.28);
+      ctx.fillStyle = inks[Math.floor(r() * inks.length)];
+      ctx.fillRect(x, y1 - bh, bw, bh);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(x + bw - 1, y1 - bh, 1, bh);
+      ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillRect(x + bw * 0.2, y1 - bh * (0.55 + r() * 0.3), bw * 0.5, bh * 0.12);
+      x += bw;
+    }
+    const g = ctx.createLinearGradient(0, j * H, 0, j * H + H * 0.35);
+    g.addColorStop(0, 'rgba(0,0,0,0.6)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, j * H, w, H * 0.35);
+    ctx.fillStyle = '#d9c39a'; ctx.fillRect(0, y1, w, board);
+  }
+  ctx.fillStyle = '#d9c39a'; ctx.fillRect(0, 0, w * 0.012, h); ctx.fillRect(w * 0.988, 0, w * 0.012, h);
+};
+// Green chalkboard, two sliding panels, wiped and written over.
+G.chalkboard = (ctx, w, h, seed) => {
+  const r = rng(seed);
+  noiseFill(ctx, w, h, hex('#23423a'), 0.12, seed, 3, 4);
+  ctx.globalAlpha = 0.06; ctx.fillStyle = '#fff';
+  for (let i = 0; i < 14; i++) { ctx.save(); ctx.translate(r() * w, r() * h); ctx.rotate(r() * 0.6 - 0.3); ctx.fillRect(-w * 0.12, 0, w * 0.24, h * 0.07); ctx.restore(); }
+  ctx.globalAlpha = 0.75; ctx.fillStyle = '#e8ece4';
+  const lines = ['rot E = - ∂B/∂t', 'div B = 0', 'rot H = j + ∂D/∂t', 'div D = ρ', 'S(f) = |H(f)|² · E(f)', 'x(t) = Σ aₖ e^(2iπkt/T)', 'P = 3 V I cos φ', 'Z = R + jLω + 1/jCω'];
+  const fs = h * 0.075;
+  ctx.font = `italic ${fs}px "Segoe Print", "Comic Sans MS", cursive`; ctx.textBaseline = 'top';
+  lines.forEach((l, i) => ctx.fillText(l, w * (0.04 + (i % 4 > 1 ? 0.26 : 0) + (i > 3 ? 0.5 : 0)) + r() * w * 0.02, h * (i % 2 ? 0.62 : 0.14) + r() * h * 0.08));
+  ctx.globalAlpha = 1; ctx.fillStyle = '#b9b7ae';
+  ctx.fillRect(0, 0, w, h * 0.02); ctx.fillRect(0, h * 0.98, w, h * 0.02); ctx.fillRect(0, h * 0.49, w, h * 0.02); ctx.fillRect(w * 0.497, 0, w * 0.006, h);
+};
+// Folded lecture theatre seats: one per tile, cream back with a blue edge.
+G.seats = (ctx, w, h) => {
+  ctx.fillStyle = '#2a2723'; ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#4f6f9c'; ctx.beginPath(); ctx.roundRect(w * 0.06, 0, w * 0.88, h * 0.94, w * 0.08); ctx.fill();
+  ctx.fillStyle = '#d9d2ac'; ctx.beginPath(); ctx.roundRect(w * 0.1, h * 0.03, w * 0.8, h * 0.86, w * 0.06); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(w * 0.1, h * 0.5, w * 0.8, h * 0.03);
+};
+// Room plate: the blue signs with white lettering of the campus.
+G.plate = (ctx, w, h, text) => {
+  ctx.fillStyle = '#3f77a0'; ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  let fs = h * 0.62;
+  do { ctx.font = `600 ${fs}px "Segoe UI", Arial, sans-serif`; fs *= 0.95; } while (ctx.measureText(text).width > w * 0.9);
+  ctx.fillText(text, w / 2, h * 0.53);
+  ctx.textAlign = 'left';
+};
 G.signRU = (ctx, w, h) => {
   signBase(ctx, w, h, '#f1efe8', '#c0392b');
   text(ctx, 'RU', w * 0.5, h * 0.42, h * 0.5, '#c0392b');
@@ -667,7 +716,15 @@ const MAP = {
   cstrike_ca2st: (c, w, h, s) => G.concrete(c, w, h, s, hex('#9a958a')),
   tk_steeldoor: (c, w, h) => G.steelGrate(c, w, h),
   but: (c, w, h) => G.goal(c, w, h),
-  cafet: (c, w, h) => G.signCafet(c, w, h),
+  cafet: (c, w, h) => G.plate(c, w, h, 'Cafétéria'),
+  bib_books: (c, w, h, s) => G.books(c, w, h, s),
+  bib_books2: (c, w, h, s) => G.books(c, w, h, s),
+  chalkboard: (c, w, h, s) => G.chalkboard(c, w, h, s),
+  janet_seat: (c, w, h) => G.seats(c, w, h),
+  sign_bib: (c, w, h) => G.plate(c, w, h, 'Bibliothèque'),
+  sign_janet: (c, w, h) => G.plate(c, w, h, 'Amphi Janet'),
+  sign_mesny: (c, w, h) => G.plate(c, w, h, 'Amphi Mesny'),
+  sign_ferrie: (c, w, h) => G.plate(c, w, h, 'Amphi Ferrié'),
   ru: (c, w, h) => G.signRU(c, w, h),
   logo: (c, w, h, s) => G.signLogo(c, w, h, s, false),
   logoblak: (c, w, h, s) => G.signLogo(c, w, h, s, true),
@@ -703,7 +760,7 @@ export function isSky(name) { return name.toLowerCase() === 'sky'; }
 export function generateTexture(name, width, height) {
   const base = baseTextureName(name);
   const maxDim = Math.max(width, height);
-  const scale = Math.max(1, Math.min(4, Math.floor(512 / maxDim)));
+  const scale = Math.max(1, Math.min(4, Math.floor(1280 / maxDim)));
   const w = Math.max(8, Math.round(width * scale)), h = Math.max(8, Math.round(height * scale));
   const cv = canvas(w, h);
   const ctx = cv.getContext('2d', { willReadFrequently: true });
