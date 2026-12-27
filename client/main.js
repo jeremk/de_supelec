@@ -4,7 +4,7 @@ import * as THREE from '/vendor/three.module.js';
 import { parseBSP } from '/shared/bsp.js';
 import { World } from '/shared/collision.js';
 import {
-  TICK_DT, TICK_MS, INTERP_MS, BTN, TEAM, WEAPONS, WEAPON_IDS, RULES, AWP_ZOOM, FOV_DEFAULT,
+  TICK_DT, TICK_MS, INTERP_MS, BTN, TEAM, WEAPONS, WEAPON_IDS, RULES, AWP_ZOOM, FOV_DEFAULT, PLAYER_MINS, VIEW_DUCK,
 } from '/shared/constants.js';
 import { simulateCmd, unpackSimState, currentItem } from '/shared/sim.js';
 import { angleVectors } from '/shared/pmove.js';
@@ -368,13 +368,18 @@ syncSettingsLabels();
 sensInput.addEventListener('input', () => { settings.sens = Number(sensInput.value); syncSettingsLabels(); saveSettings(); });
 touchSensInput.value = settings.touchSens;
 touchSensInput.addEventListener('input', () => { settings.touchSens = Number(touchSensInput.value); syncSettingsLabels(); saveSettings(); });
-autoFireInput.addEventListener('change', () => setAutoFire(autoFireInput.checked));
+autoFireInput.addEventListener('change', () => { setAutoFire(autoFireInput.checked); saveSettings(); });
 aimAssistInput.addEventListener('change', () => { settings.aimAssist = aimAssistInput.checked; saveSettings(); });
 volInput.addEventListener('input', () => { settings.volume = Number(volInput.value); audio.setVolume(settings.volume); syncSettingsLabels(); saveSettings(); });
 fovInput.addEventListener('input', () => { settings.fov = Number(fovInput.value); syncSettingsLabels(); saveSettings(); });
 const qualityInput = $('qualityInput');
 qualityInput.value = settings.quality;
-qualityInput.addEventListener('change', () => { settings.quality = qualityInput.value === 'low' ? 'low' : 'high'; applyQuality(); saveSettings(); });
+qualityInput.addEventListener('change', () => {
+  settings.quality = qualityInput.value === 'low' ? 'low' : 'high';
+  Object.assign(adapt, { slow: 0, wait: 0, sum: 0, done: false }); // measure again from here
+  applyQuality();
+  saveSettings();
+});
 
 function openTeamMenu() {
   unlockPointer();
@@ -579,7 +584,7 @@ const touch = new TouchControls({
     switch (name) {
       case 'menu': pauseGame(); break;
       case 'buy': openBuyMenu(); break;
-      case 'auto': setAutoFire(!settings.autoFire); break;
+      case 'auto': setAutoFire(!settings.autoFire); saveSettings(); break;
       case 'score':
         $('scoreboard').classList.toggle('hidden');
         renderScoreboard(S.roster, S.myId, S.game ? S.game.sc : null);
@@ -606,9 +611,8 @@ function setAutoFire(on) {
   autoFire.reset();
   touch.el.auto.classList.toggle('active', on);
   syncSettingsLabels();
-  saveSettings();
 }
-setAutoFire(settings.autoFire);
+setAutoFire(settings.autoFire); // not saved here: the defaults depend on the device, only choices are stored
 
 // Laptops with a touch screen switch controls with whatever was used last.
 function setTouchMode(on) {
@@ -692,9 +696,10 @@ function availableAction(st) {
   if (!g || g.ph !== 'live' || st.onground === -1) return null;
   if (S.team === T && st.slots[5] && S.world.inBombTarget(st.origin)) return 'plant';
   if (S.team === CT && g.b.s === 'planted') {
-    const d = [g.b.p[0] - st.origin[0], g.b.p[1] - st.origin[1], g.b.p[2] - st.origin[2]];
-    // reachable once crouched, which the button takes care of
-    if (Math.hypot(d[0], d[1]) < 58 && Math.abs(d[2]) < 60) return 'defuse';
+    // within reach once crouched, which the button takes care of
+    const feet = st.origin[2] + PLAYER_MINS[st.usehull][2];
+    const eye = feet - PLAYER_MINS[1][2] + VIEW_DUCK;
+    if (Math.hypot(g.b.p[0] - st.origin[0], g.b.p[1] - st.origin[1], g.b.p[2] - eye) < RULES.defuseRange - 2) return 'defuse';
   }
   return null;
 }
@@ -1622,30 +1627,25 @@ let fpsCount = 0, fpsTime = last;
 
 // Phones: called once per second while playing. Renders fewer pixels when the frame rate is low, one step at a
 // time, and takes a step back if it did not help (iPhones cap pages at 30 fps in low power mode).
+// The quality setting is left alone: phones start on low, so high is always the player's choice.
 const adapt = { slow: 0, before: 0, wait: 0, sum: 0, done: false };
 function adaptResolution() {
   if (adapt.done) return;
   if (adapt.wait > 0) {
     if (--adapt.wait < 3) adapt.sum += S.fps; // skip the second in which the buffers were reallocated
     if (adapt.wait > 0) return;
-    if (adapt.sum / 3 < adapt.before * 1.1) { adapt.undo(); adapt.done = true; applyQuality(); }
+    if (adapt.sum / 3 < adapt.before * 1.1) { resolutionScale /= 0.8; adapt.done = true; applyQuality(); }
     adapt.sum = adapt.slow = 0;
     return;
   }
   adapt.slow = S.fps < 45 ? adapt.slow + 1 : 0;
   adapt.sum = adapt.slow ? adapt.sum + S.fps : 0;
   if (adapt.slow < 4) return;
+  if (resolutionScale < 0.6) { adapt.done = true; return; } // any blurrier and players are hard to see
   adapt.before = adapt.sum / adapt.slow;
-  if (settings.quality === 'high') {
-    settings.quality = qualityInput.value = 'low';
-    adapt.undo = () => { settings.quality = qualityInput.value = 'high'; };
-  } else if (resolutionScale > 0.5) {
-    const was = resolutionScale;
-    resolutionScale *= 0.8;
-    adapt.undo = () => { resolutionScale = was; };
-  } else { adapt.done = true; return; }
   adapt.sum = 0;
   adapt.wait = 4;
+  resolutionScale *= 0.8;
   applyQuality();
 }
 
