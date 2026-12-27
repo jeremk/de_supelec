@@ -1,0 +1,42 @@
+# Plans .railway/railway.ts on pull requests and applies the reviewed plan on merge.
+# Needs the RAILWAY_TOKEN repository secret: a Railway project token for production.
+name: Railway config
+
+# Not on push to main: Railway waits for the workflows of a pushed commit ("Wait for CI"),
+# so a failed apply there would also block the deployment of the game.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    paths:
+      - ".railway/**"
+
+permissions:
+  contents: read
+  pull-requests: write # plan comment
+  actions: read # download of the reviewed plan
+
+jobs:
+  plan:
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: railwayapp/config@v1
+        with:
+          command: plan
+          railway-token: ${{ secrets.RAILWAY_TOKEN }}
+
+  apply:
+    if: github.event.action == 'closed' && github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - uses: railwayapp/config@v1
+        with:
+          command: apply
+          railway-token: ${{ secrets.RAILWAY_TOKEN }}
+          confirm-destructive: "false" # deleting a service, domain or variable stays a manual decision

@@ -1,7 +1,9 @@
 // Railway project as code: https://docs.railway.com/infrastructure-as-code
-//   railway config plan    shows what would change
-//   railway config apply   changes it, after confirmation
-// Applying reverts what was changed in the dashboard and not here: plan first.
+// Railway does not read this file when it deploys. .github/workflows/railway-config.yml
+// does it: a pull request that changes this folder gets the plan as a comment, and
+// merging it applies that plan. A plan that deletes something is never applied by the
+// workflow: run it by hand, with "railway config plan" then "railway config apply".
+// Applying reverts what was changed in the dashboard and not here: read the plan.
 //
 // PR environments are a project setting this file cannot express. They are
 // switched on in Railway: Project Settings > Environments > PR Environments.
@@ -17,6 +19,8 @@ export default defineRailway(() => {
     // Rooms live in the server's memory: with a second replica, players who
     // join the same code could land on different servers.
     replicas: { "europe-west4-drams3a": 1 },
+    // The generated *.up.railway.app domain is not declared here: Railway manages it.
+    domains: [{ domain: "supelec.procrastination.land", port: 8080 }],
     env: { NODE_ENV: preserve() },
   });
 
