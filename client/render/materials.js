@@ -37,9 +37,23 @@ export const PHOTO = {
 
 const loader = new THREE.TextureLoader();
 const cache = new Map();
+let maxSize = Infinity;
+
+// Photos wider than this are scaled down before they reach the GPU. Call before the first photoMaterial().
+export function limitTextureSize(px) { maxSize = px; }
+
+function shrink(t) {
+  const { width: w, height: h } = t.image;
+  const k = maxSize / Math.max(w, h);
+  if (k >= 1) return;
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(t.image, 0, 0, c.width, c.height);
+  t.image = c;
+}
 
 function load(url, srgb, maxAniso) {
-  const t = loader.load(url);
+  const t = loader.load(url, shrink);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.anisotropy = maxAniso;

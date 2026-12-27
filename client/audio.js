@@ -37,7 +37,7 @@ export class Audio {
   }
 
   init() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); return; } // iOS also has 'interrupted'
     if (this.ensureContext() && this.ctx.state === 'suspended') this.ctx.resume();
   }
 

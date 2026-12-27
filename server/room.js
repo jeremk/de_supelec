@@ -631,10 +631,7 @@ export class Room {
     if (this.phase === PHASE.WARMUP) return null;
     if (this.phase !== PHASE.FREEZE && this.phase !== PHASE.LIVE) return 'time';
     if (this.time > this.buyEnd) return 'time';
-    const spots = this.world.spawns[p.team];
-    const o = p.sim.origin;
-    const inZone = spots.some((s) => Math.hypot(s.origin[0] - o[0], s.origin[1] - o[1]) < RULES.buyZoneRadius && Math.abs(s.origin[2] - o[2]) < 160);
-    return inZone ? null : 'zone';
+    return this.world.inBuyZone(p.team, p.sim.origin) ? null : 'zone';
   }
 
   buy(p, what) {

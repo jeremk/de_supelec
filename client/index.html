@@ -2,7 +2,13 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content">
+  <meta name="theme-color" content="#0d0f12">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/client/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/client/assets/icon-180.png">
   <title>de_supelec</title>
   <meta name="description" content="Counter-Strike-like multijoueur dans le navigateur, sur la map de_supelec.">
   <link rel="icon" href="data:,">
@@ -45,6 +51,45 @@
     <div id="chat"><div id="chatLog"></div><input id="chatInput" class="hidden" maxlength="120" autocomplete="off" spellcheck="false"></div>
   </div>
 
+  <!-- ============================== Touch controls (phones, tablets) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <g id="i-fire"><circle cx="12" cy="12" r="6.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></g>
+      <g id="i-jump"><path d="M5 13l7-7 7 7M5 19l7-7 7 7"/></g>
+      <g id="i-duck"><path d="M5 5l7 7 7-7M5 11l7 7 7-7"/></g>
+      <g id="i-reload"><path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5"/><path d="M20 3v5h-5"/></g>
+      <g id="i-scope"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></g>
+      <g id="i-silencer"><rect x="3" y="9" width="12" height="6" rx="1.5"/><path d="M15 12h6M7 9v6M11 9v6"/></g>
+      <g id="i-burst"><path d="M5 19V9l2-4 2 4v10zM10.5 19V9l2-4 2 4v10zM16 19V9l2-4 2 4v10z"/></g>
+      <g id="i-knife"><path d="M4 20l5-5M8 12l4 4 8-12z"/></g>
+      <g id="i-drop"><path d="M12 3v11M7 10l5 5 5-5M5 20h14"/></g>
+      <g id="i-menu"><path d="M4 7h16M4 12h16M4 17h16"/></g>
+      <g id="i-score"><path d="M5 20V11M12 20V4M19 20v-6"/></g>
+      <g id="i-chat"><path d="M4 5h16v11H11l-5 4v-4H4z"/></g>
+      <g id="i-buy"><path d="M3 4h3l2.5 11h10L21 7H7"/><circle cx="10" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/></g>
+    </defs>
+  </svg>
+  <div id="touchZones">
+    <div class="tzone tzmove" data-t="move"></div>
+    <div class="tzone tzlook" data-t="look"></div>
+    <div id="tStick"><i id="tKnob"></i></div>
+  </div>
+  <div id="touchPad">
+    <button class="tb t-menu" data-t="menu" aria-label="Menu"><svg viewBox="0 0 24 24"><use href="#i-menu"/></svg></button>
+    <button class="tb t-score" data-t="score" aria-label="Scores"><svg viewBox="0 0 24 24"><use href="#i-score"/></svg></button>
+    <button class="tb t-chat" data-t="chat" aria-label="Chat"><svg viewBox="0 0 24 24"><use href="#i-chat"/></svg></button>
+    <button class="tb t-buy hidden" data-t="buy" aria-label="Acheter"><svg viewBox="0 0 24 24"><use href="#i-buy"/></svg></button>
+    <button class="tb t-fire play" data-t="fire" aria-label="Tirer"><svg viewBox="0 0 24 24"><use href="#i-fire"/></svg></button>
+    <button class="tb t-jump play" data-t="jump" aria-label="Sauter"><svg viewBox="0 0 24 24"><use href="#i-jump"/></svg></button>
+    <button class="tb t-duck play" data-t="duck" aria-label="S’accroupir"><svg viewBox="0 0 24 24"><use href="#i-duck"/></svg></button>
+    <button class="tb t-alt play" data-t="alt" aria-label="Action secondaire"><svg viewBox="0 0 24 24"><use href="#i-scope"/></svg></button>
+    <button class="tb t-reload play" data-t="reload" aria-label="Recharger"><svg viewBox="0 0 24 24"><use href="#i-reload"/></svg></button>
+    <button class="tb t-drop play" data-t="drop" aria-label="Lâcher l’arme"><svg viewBox="0 0 24 24"><use href="#i-drop"/></svg></button>
+    <button class="tb t-auto play" data-t="auto" aria-label="Tir automatique">AUTO</button>
+    <button class="tb t-action hidden" data-t="action"></button>
+  </div>
+  <div id="rotate"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg><b>Tournez votre téléphone</b><span>Le jeu se joue à l’horizontale. Si l’écran ne pivote pas, désactivez le verrouillage de l’orientation.</span></div>
+
   <!-- ============================== Lobby -->
   <div id="lobby" class="screen">
     <div class="panel lobbypanel">
@@ -63,14 +108,21 @@
       <div id="loadState">Chargement de la map…</div>
       <details class="help">
         <summary>Commandes</summary>
+        <ul class="touch-only">
+          <li><b>Pouce gauche</b> se déplacer : pousser un peu pour marcher sans bruit, à fond pour courir</li>
+          <li><b>Pouce droit</b> viser en glissant, y compris depuis le bouton de tir</li>
+          <li><b>AUTO</b> tire tout seul dès que le viseur est sur un ennemi. L’AWP attend la lunette et l’arrêt.</li>
+          <li><b>Bas de l’écran</b> toucher une arme pour la prendre. Les boutons <b>Poser</b>, <b>Désamorcer</b> et <b>Acheter</b> apparaissent quand ils servent.</li>
+          <li class="ios-hint">Plein écran sur iPhone : Partager, puis « Sur l’écran d’accueil ».</li>
+        </ul>
         <ul>
-          <li><b>ZQSD / WASD</b> se déplacer · <b>Espace</b> sauter · <b>Ctrl / C</b> s’accroupir · <b>Maj</b> marcher</li>
-          <li><b>Clic gauche</b> tirer · <b>Clic droit</b> lunette (AWP), silencieux (USP, M4A1), rafale (Glock), coup puissant (couteau) · <b>R</b> recharger</li>
-          <li><b>1-5</b> armes · <b>A / Q</b> arme précédente · <b>G</b> lâcher · <b>E</b> désamorcer</li>
-          <li><b>B</b> acheter · <b>M</b> équipe · <b>Tab</b> scores · <b>Y / U</b> chat (tous / équipe) · <b>Échap</b> menu</li>
-          <li><b>Souris</b> viser (ou <b>flèches</b> si la souris n’est pas capturée)</li>
+          <li class="mouse-only"><b>ZQSD / WASD</b> se déplacer · <b>Espace</b> sauter · <b>Ctrl / C</b> s’accroupir · <b>Maj</b> marcher</li>
+          <li class="mouse-only"><b>Clic gauche</b> tirer · <b>Clic droit</b> lunette (AWP), silencieux (USP, M4A1), rafale (Glock), coup puissant (couteau) · <b>R</b> recharger</li>
+          <li class="mouse-only"><b>1-5</b> armes · <b>A / Q</b> arme précédente · <b>G</b> lâcher · <b>E</b> désamorcer</li>
+          <li class="mouse-only"><b>B</b> acheter · <b>M</b> équipe · <b>Tab</b> scores · <b>Y / U</b> chat (tous / équipe) · <b>Échap</b> menu</li>
+          <li class="mouse-only"><b>Souris</b> viser (ou <b>flèches</b> si la souris n’est pas capturée)</li>
           <li class="credits">Crédits : personnage « Animated Base Character » par Quaternius (CC-BY 3.0) ; armes Quaternius, textures ambientCG et Poly Haven, sons OpenGameArt (CC0).</li>
-          <li>Terroristes : posez la bombe (C4, maintenir clic gauche) sur un site. Anti-Terroristes : empêchez-le ou désamorcez (E).</li>
+          <li>Terroristes : posez la bombe (C4<span class="mouse-only">, maintenir clic gauche</span>) sur un site. Anti-Terroristes : empêchez-le ou désamorcez<span class="mouse-only"> (E)</span>.</li>
         </ul>
       </details>
     </div>
@@ -99,9 +151,9 @@
   <!-- ============================== Buy menu -->
   <div id="buyMenu" class="screen hidden">
     <div class="panel wide">
-      <div class="buyhead"><h2>Acheter</h2><span id="buyMoney"></span></div>
+      <div class="buyhead"><h2>Acheter</h2><span id="buyMoney"></span><button id="buyClose">Fermer</button></div>
       <div id="buyList"></div>
-      <p class="hint">Touches 0-9 pour acheter · B ou Échap pour fermer</p>
+      <p class="hint mouse-only">Touches 0-9 pour acheter · B ou Échap pour fermer</p>
     </div>
   </div>
 
@@ -120,7 +172,10 @@
       <h2>Pause</h2>
       <button id="resumeBtn" class="primary">Reprendre</button>
       <button id="pauseTeamBtn">Changer d’équipe</button>
-      <label>Sensibilité souris <input id="sensInput" type="range" min="0.3" max="8" step="0.1"><span id="sensVal"></span></label>
+      <label class="mouse-only">Sensibilité souris <input id="sensInput" type="range" min="0.3" max="8" step="0.1"><span id="sensVal"></span></label>
+      <label class="touch-only">Sensibilité tactile <input id="touchSensInput" type="range" min="0.3" max="3" step="0.1"><span id="touchSensVal"></span></label>
+      <label class="touch-only check"><input id="autoFireInput" type="checkbox"> Tir automatique quand le viseur est sur un ennemi</label>
+      <label class="touch-only check"><input id="aimAssistInput" type="checkbox"> Aide à la visée</label>
       <label>Volume <input id="volInput" type="range" min="0" max="1" step="0.05"><span id="volVal"></span></label>
       <label>Champ de vision <input id="fovInput" type="range" min="80" max="110" step="1"><span id="fovVal"></span></label>
       <label>Qualité graphique

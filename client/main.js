@@ -9,6 +9,9 @@ import {
 import { simulateCmd, unpackSimState, currentItem } from '/shared/sim.js';
 import { angleVectors } from '/shared/pmove.js';
 import { rayPlayer, playerBox } from '/shared/hitbox.js';
+import {
+  AutoFire, assistStep, assistTarget, glassPanes, lookGain, nextShot, repeatTrigger, targetOnRay,
+} from '/shared/touch-assist.js';
 import { EffectComposer } from '/vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '/vendor/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '/vendor/jsm/postprocessing/UnrealBloomPass.js';
@@ -20,22 +23,36 @@ import { loadAssets, assetsReady, CharacterModel, gunMesh } from './render/chara
 import { Effects } from './render/effects.js';
 import { Audio } from './audio.js';
 import { Hud, renderScoreboard, renderBuyMenu, BUY_LIST, WEAPON_LABEL } from './hud.js';
+import { TouchControls, noDefault } from './touch.js';
+import { limitTextureSize } from './render/materials.js';
 
 const $ = (id) => document.getElementById(id);
 const T = TEAM.T, CT = TEAM.CT, SPEC = TEAM.SPEC;
 const DEG = Math.PI / 180;
+const params = new URLSearchParams(location.search);
+
+// Phone or tablet: the main pointer is a finger. ?touch=1 / ?touch=0 forces it either way (testing).
+const HANDHELD = params.has('touch') ? params.get('touch') === '1'
+  : navigator.maxTouchPoints > 0 && window.matchMedia('(pointer: coarse)').matches;
+if (HANDHELD) limitTextureSize(512); // a quarter of the video memory: mobile browsers kill heavy pages
 
 // ------------------------------------------------------------------ settings
 
 const settings = {
   sens: 2.5,
+  touchSens: 1,
+  autoFire: true,   // touch only
+  aimAssist: true,  // touch only
   volume: 0.7,
-  fov: FOV_DEFAULT,
-  quality: 'high',
+  fov: HANDHELD ? 80 : FOV_DEFAULT, // narrower on a small screen, so that players are not tiny
+  quality: HANDHELD ? 'low' : 'high',
 };
 try {
   const saved = JSON.parse(localStorage.getItem('desupelec.settings') || '{}');
   if (Number.isFinite(saved.sens)) settings.sens = saved.sens;
+  if (Number.isFinite(saved.touchSens)) settings.touchSens = saved.touchSens;
+  if (typeof saved.autoFire === 'boolean') settings.autoFire = saved.autoFire;
+  if (typeof saved.aimAssist === 'boolean') settings.aimAssist = saved.aimAssist;
   if (Number.isFinite(saved.volume)) settings.volume = saved.volume;
   if (Number.isFinite(saved.fov)) settings.fov = saved.fov;
   if (saved.quality === 'low' || saved.quality === 'high') settings.quality = saved.quality;
@@ -93,12 +110,16 @@ composer.addPass(worldPass);
 composer.addPass(viewPass);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
+let resolutionScale = 1; // lowered on phones that cannot keep up
 function applyQuality() {
-  bloomPass.enabled = settings.quality === 'high';
-  const pr = settings.quality === 'high' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
+  const high = settings.quality === 'high';
+  bloomPass.enabled = high;
+  const dpr = window.devicePixelRatio || 1;
+  // phones have small, very dense screens: rendering at 1 would look blurry there
+  const pr = HANDHELD ? Math.min(dpr, high ? 2 : 1.5) * resolutionScale : high ? Math.min(dpr, 1.5) : 1;
   renderer.setPixelRatio(pr);
   composer.setPixelRatio(pr);
-  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize($('game').clientWidth, $('game').clientHeight);
 }
 applyQuality();
 
@@ -107,13 +128,17 @@ function verticalFov(horizontalAt43) {
 }
 
 function onResize() {
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  composer.setSize(window.innerWidth, window.innerHeight);
-  camera.aspect = viewCamera.aspect = window.innerWidth / window.innerHeight;
+  const w = $('game').clientWidth, h = $('game').clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  camera.aspect = viewCamera.aspect = w / h;
   camera.updateProjectionMatrix();
   viewCamera.updateProjectionMatrix();
 }
 window.addEventListener('resize', onResize);
+// iOS reports stale sizes in the resize event of a rotation: follow the element itself as well
+new ResizeObserver(onResize).observe($('game'));
 
 const hud = new Hud();
 const audio = new Audio();
@@ -137,6 +162,7 @@ const S = {
   bombMesh: null, lastBeep: 0, stepDist: 0, lastTickRealtime: 0,
   lastPhase: null, rtt: 0, lastPingSent: 0, buyOpen: false, teamOpen: false, chatOpen: false, chatTeam: false,
   freeCam: null, frameTime: 0, fps: 0, playingFree: false, lockPending: false, lockTimer: 0,
+  touch: false, glass: null, lookDrag: 1, action: null, wakeLock: null,
 };
 
 // ------------------------------------------------------------------ map loading
@@ -169,6 +195,7 @@ async function loadMap() {
     loadAssets().then(() => { S.rebuildBodies = true; S.rebuildItems = true; }).catch((e) => console.warn('character/weapon models unavailable, using fallback', e));
     S.bsp = parseBSP(buf);
     S.world = new World(S.bsp);
+    S.glass = glassPanes(S.world);
     await new Promise((r) => setTimeout(r, 0));
     S.worldRenderer = new WorldRenderer(S.bsp, S.world, renderer, (msg) => { ls.textContent = msg; });
     scene.add(S.worldRenderer.group);
@@ -188,16 +215,16 @@ async function loadMap() {
 
 // ------------------------------------------------------------------ lobby
 
-const params = new URLSearchParams(location.search);
 const urlCode = (params.get('r') || location.hash.replace('#', '') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 let savedName = '';
 try { savedName = localStorage.getItem('desupelec.name') || ''; } catch { /* ignore */ }
 $('nameInput').value = savedName || 'Joueur' + Math.floor(100 + Math.random() * 900);
-if (urlCode) {
-  $('codeInput').value = urlCode;
+function suggestJoin(code) {
+  $('codeInput').value = code;
   $('joinBtn').classList.add('primary');
   $('createBtn').classList.remove('primary');
 }
+if (urlCode) suggestJoin(urlCode);
 
 function lobbyMsg(t) { $('lobbyMsg').textContent = t; }
 
@@ -230,9 +257,12 @@ function connect(mode) {
     S.connected = false;
     $('createBtn').disabled = $('joinBtn').disabled = false;
     if (wasConnected) {
+      unlockPointer();
       showScreen('lobby');
       hud.show(false);
-      lobbyMsg('Déconnecté du serveur.');
+      // phones drop the connection whenever the app goes to the background: make coming back one tap
+      lobbyMsg('Déconnecté du serveur. « Rejoindre » vous ramène dans la partie.');
+      suggestJoin(S.code);
       resetGameState();
     } else if (!$('lobbyMsg').textContent.startsWith('Partie')) {
       lobbyMsg('Impossible de se connecter au serveur.');
@@ -255,6 +285,7 @@ function resetGameState() {
   if (S.bombMesh) { scene.remove(S.bombMesh); S.bombMesh = null; }
   S.pred = null; S.pending = []; S.snaps = []; S.roster.clear(); S.game = null;
   S.myId = 0; S.team = SPEC; S.alive = false; S.everSpawned = false;
+  if (S.wakeLock) S.wakeLock.release().catch(() => {});
   history.replaceState(null, '', '/');
 }
 
@@ -274,6 +305,7 @@ function anyMenuOpen() {
 function updateClickToPlay() {
   const show = S.connected && !anyMenuOpen() && !inGame() && !S.chatOpen;
   $('clickToPlay').classList.toggle('hidden', !show);
+  document.documentElement.classList.toggle('playing', S.connected && inGame());
 }
 
 function toast(text) {
@@ -286,6 +318,11 @@ function toast(text) {
 
 async function copyInvite() {
   const url = inviteUrl();
+  if (S.touch && navigator.share) {
+    try { await navigator.share({ title: 'de_supelec', text: 'Rejoins ma partie de_supelec', url }); return; } catch (e) {
+      if (e.name === 'AbortError') return; // the player closed the share sheet
+    }
+  }
   try {
     await navigator.clipboard.writeText(url);
     toast('Lien copié : ' + url);
@@ -314,15 +351,25 @@ $('leaveBtn').addEventListener('click', () => {
   location.href = '/';
 });
 
+$('buyClose').addEventListener('click', () => closeMenus());
+
 const sensInput = $('sensInput'), volInput = $('volInput'), fovInput = $('fovInput');
+const touchSensInput = $('touchSensInput'), autoFireInput = $('autoFireInput'), aimAssistInput = $('aimAssistInput');
 sensInput.value = settings.sens; volInput.value = settings.volume; fovInput.value = settings.fov;
 const syncSettingsLabels = () => {
   $('sensVal').textContent = Number(settings.sens).toFixed(1);
+  $('touchSensVal').textContent = Number(settings.touchSens).toFixed(1);
+  autoFireInput.checked = settings.autoFire;
+  aimAssistInput.checked = settings.aimAssist;
   $('volVal').textContent = Math.round(settings.volume * 100) + ' %';
   $('fovVal').textContent = settings.fov + '°';
 };
 syncSettingsLabels();
 sensInput.addEventListener('input', () => { settings.sens = Number(sensInput.value); syncSettingsLabels(); saveSettings(); });
+touchSensInput.value = settings.touchSens;
+touchSensInput.addEventListener('input', () => { settings.touchSens = Number(touchSensInput.value); syncSettingsLabels(); saveSettings(); });
+autoFireInput.addEventListener('change', () => setAutoFire(autoFireInput.checked));
+aimAssistInput.addEventListener('change', () => { settings.aimAssist = aimAssistInput.checked; saveSettings(); });
 volInput.addEventListener('input', () => { settings.volume = Number(volInput.value); audio.setVolume(settings.volume); syncSettingsLabels(); saveSettings(); });
 fovInput.addEventListener('input', () => { settings.fov = Number(fovInput.value); syncSettingsLabels(); saveSettings(); });
 const qualityInput = $('qualityInput');
@@ -371,6 +418,7 @@ function startFreeLook() {
 
 function lockPointer() {
   if (!S.connected) return;
+  if (S.touch) { startTouchPlay(); return; }
   const el = renderer.domElement;
   if (document.pointerLockElement === el) return;
   S.lockPending = true;
@@ -392,7 +440,9 @@ function unlockPointer() {
   renderer.domElement.style.cursor = '';
   clearTimeout(S.lockTimer);
   S.lockPending = false;
+  touch.reset();
   if (document.pointerLockElement) document.exitPointerLock();
+  updateClickToPlay();
 }
 
 function pauseGame() {
@@ -410,7 +460,7 @@ document.addEventListener('pointerlockchange', () => {
   if (locked) {
     S.playingFree = false;
     clearTimeout(S.lockTimer);
-  } else if (!S.lockPending) {
+  } else if (!S.lockPending && !S.touch) {
     pauseGame();
   }
   updateClickToPlay();
@@ -419,7 +469,7 @@ document.addEventListener('pointerlockchange', () => {
 $('clickToPlay').addEventListener('click', () => { audio.init(); lockPointer(); });
 
 document.addEventListener('mousemove', (e) => {
-  if (!inGame() || S.chatOpen || anyMenuOpen()) return;
+  if (S.touch || !inGame() || S.chatOpen || anyMenuOpen()) return;
   let dx = e.movementX || 0, dy = e.movementY || 0;
   // ignore absurd spikes (some browsers report a jump when locking)
   if (Math.abs(dx) > 800 || Math.abs(dy) > 800) return;
@@ -431,7 +481,7 @@ document.addEventListener('mousemove', (e) => {
 });
 
 renderer.domElement.addEventListener('mousedown', (e) => {
-  if (!inGame()) return;
+  if (S.touch || !inGame()) return; // touch screens emulate mouse events
   audio.init();
   if (e.button === 0) { mouseButtons |= 1; mouseClicks |= 1; }
   if (e.button === 2) { mouseButtons |= 2; mouseClicks |= 2; }
@@ -514,20 +564,224 @@ document.addEventListener('keyup', (e) => {
   keys.delete(e.code);
   if (e.code === 'Tab') $('scoreboard').classList.add('hidden');
 });
-window.addEventListener('blur', () => { keys.clear(); mouseButtons = 0; mouseClicks = 0; });
+window.addEventListener('blur', () => { keys.clear(); mouseButtons = 0; mouseClicks = 0; touch.reset(); });
+
+// ------------------------------------------------------------------ touch input
+
+const touch = new TouchControls({
+  onLook(dx, dy, speed) {
+    if (S.action === 'defuse') return; // the view is held on the bomb
+    const zoomScale = S.pred && S.pred.zoom ? AWP_ZOOM[S.pred.zoom] / 90 : 1;
+    const k = 0.32 * settings.touchSens * lookGain(speed) * zoomScale * S.lookDrag;
+    turnView(-dx * k, dy * k * 0.8);
+  },
+  onPress(name) {
+    switch (name) {
+      case 'menu': pauseGame(); break;
+      case 'buy': openBuyMenu(); break;
+      case 'auto': setAutoFire(!settings.autoFire); break;
+      case 'score':
+        $('scoreboard').classList.toggle('hidden');
+        renderScoreboard(S.roster, S.myId, S.game ? S.game.sc : null);
+        break;
+      default: break;
+    }
+  },
+  // a long press on the scores shows them only while it lasts; a tap leaves them until the next touch
+  onRelease(name, ms) {
+    if (name === 'score' && ms > 350) $('scoreboard').classList.add('hidden');
+    if (name === 'chat') openChat(false); // on release: iOS refuses to open its keyboard before that
+  },
+  onTap() { if (!S.alive) cycleSpectate(1); },
+});
+const autoFire = new AutoFire();
+
+function turnView(dyaw, dpitch) {
+  S.yaw = (((S.yaw + dyaw) % 360) + 360) % 360;
+  S.pitch = Math.max(-89, Math.min(89, S.pitch + dpitch));
+}
+
+function setAutoFire(on) {
+  settings.autoFire = on;
+  autoFire.reset();
+  touch.el.auto.classList.toggle('active', on);
+  syncSettingsLabels();
+  saveSettings();
+}
+setAutoFire(settings.autoFire);
+
+// Laptops with a touch screen switch controls with whatever was used last.
+function setTouchMode(on) {
+  if (S.touch === on) return;
+  S.touch = on;
+  document.documentElement.classList.toggle('touch', on);
+  touch.reset();
+  if (S.connected && inGame()) {
+    S.playingFree = on;
+    if (document.pointerLockElement) document.exitPointerLock();
+    updateClickToPlay();
+  }
+}
+setTouchMode(HANDHELD);
+// only useful where pages cannot go full screen by themselves (iPhone) and not already started from the home screen
+document.querySelector('.ios-hint').classList.toggle('hidden', !!document.fullscreenEnabled || !!navigator.standalone);
+window.addEventListener('pointerdown', (e) => {
+  if (!params.has('touch')) setTouchMode(e.pointerType !== 'mouse');
+  if (!S.touch) return;
+  if (S.chatOpen && e.target !== $('chatInput')) closeChat(false);
+  if (!e.target.closest('[data-t="score"]')) $('scoreboard').classList.add('hidden');
+}, true);
+window.addEventListener('pointerup', () => { if (S.touch && S.connected) audio.init(); }, true); // iOS suspends audio in the background
+
+$('slots').addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('[data-slot]');
+  if (el) S.slotReq = Number(el.dataset.slot);
+});
+$('slots').addEventListener('touchstart', noDefault, { passive: false });
+
+function startTouchPlay() {
+  S.playingFree = true;
+  updateClickToPlay();
+  if (!HANDHELD) return;
+  // Android: full screen, locked in landscape. iPhones support neither: the page stays as it is there.
+  const root = document.documentElement;
+  const lockLandscape = () => { try { screen.orientation.lock('landscape').catch(() => {}); } catch { /* unsupported */ } };
+  if (document.fullscreenElement) lockLandscape();
+  else if (root.requestFullscreen) root.requestFullscreen({ navigationUI: 'hide' }).then(lockLandscape, () => {});
+  keepAwake();
+}
+
+// The screen must not switch off while the player is dead and just watching.
+async function keepAwake() {
+  if (!navigator.wakeLock || S.wakeLock) return;
+  try {
+    S.wakeLock = await navigator.wakeLock.request('screen');
+    S.wakeLock.addEventListener('release', () => { S.wakeLock = null; });
+  } catch { /* refused (low battery...) */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { keys.clear(); touch.reset(); } else if (S.touch && S.connected) keepAwake();
+});
+
+// Players as they are drawn at time rt, for the aiming helpers.
+function drawnPlayers(rt) {
+  const out = [];
+  for (const [id, st] of interpolatedBodies(rt)) {
+    const b = S.bodies.get(id), team = playerTeam(id);
+    if (id === S.myId || !b || !b.visible) continue;
+    out.push({ id, pos: st.pos, ducked: (st.flags & 1) === 1, enemy: (team === T || team === CT) && team !== S.team });
+  }
+  return out;
+}
+
+function updateAimAssist(dt) {
+  S.lookDrag = 1;
+  const st = S.pred;
+  if (!S.touch || !settings.aimAssist || !st || !inGame() || S.action || st.weapon === 'c4') return;
+  const eye = [st.origin[0], st.origin[1], st.origin[2] + st.viewOfs];
+  const target = assistTarget(S.world, S.glass, eye, S.pitch, S.yaw, drawnPlayers(renderTime()));
+  if (!target) return;
+  const a = assistStep(target, dt);
+  S.lookDrag = a.drag;
+  if (touch.engaged && !st.zoom) turnView(a.dyaw, a.dpitch);
+}
+
+// What the contextual button does here, if anything.
+function availableAction(st) {
+  const g = S.game;
+  if (!g || g.ph !== 'live' || st.onground === -1) return null;
+  if (S.team === T && st.slots[5] && S.world.inBombTarget(st.origin)) return 'plant';
+  if (S.team === CT && g.b.s === 'planted') {
+    const d = [g.b.p[0] - st.origin[0], g.b.p[1] - st.origin[1], g.b.p[2] - st.origin[2]];
+    // reachable once crouched, which the button takes care of
+    if (Math.hypot(d[0], d[1]) < 58 && Math.abs(d[2]) < 60) return 'defuse';
+  }
+  return null;
+}
+
+// Buttons for the next command, from the fingers and the helpers.
+function touchButtons() {
+  let b = touch.take();
+  const st = S.pred;
+  if (!st) { S.action = null; return b; }
+
+  // plant / defuse: one button held down does the whole sequence
+  if (!touch.held('action')) {
+    if (S.action === 'plant' && st.weapon === 'c4') {
+      if (st.plantStart) return b; // the weapon cannot change until the simulation has cancelled the planting
+      S.slotReq = st.slots[1] ? 1 : st.slots[2] ? 2 : 3;
+    }
+    S.action = null;
+  } else if (!S.action) S.action = availableAction(st);
+  if (S.action === 'plant') {
+    if (st.weapon === 'c4') return b | BTN.ATTACK;
+    if (st.slots[5]) S.slotReq = 5;
+    return b & ~BTN.ATTACK;
+  }
+  if (S.action === 'defuse') {
+    const p = S.game && S.game.b.s === 'planted' ? S.game.b.p : null;
+    if (!p) return b;
+    const d = [p[0] - st.origin[0], p[1] - st.origin[1], p[2] - st.origin[2] - st.viewOfs];
+    const flat = Math.hypot(d[0], d[1]);
+    const dyaw = flat > 2 ? ((((Math.atan2(d[1], d[0]) / DEG - S.yaw + 180) % 360) + 360) % 360) - 180 : 0;
+    const dpitch = -Math.atan2(d[2], flat) / DEG - S.pitch;
+    const step = 540 * TICK_DT;
+    turnView(Math.max(-step, Math.min(step, dyaw)), Math.max(-step, Math.min(step, dpitch)));
+    return (b & ~(BTN.ATTACK | BTN.JUMP)) | BTN.USE | BTN.DUCK;
+  }
+
+  const phase = S.game ? S.game.ph : null;
+  if (settings.autoFire && phase !== 'freeze' && phase !== 'matchover') {
+    const shot = nextShot(st, S.pitch, S.yaw);
+    const hit = targetOnRay(S.world, S.glass, shot.eye, shot.dir, drawnPlayers(renderTime()));
+    if (autoFire.update(st, hit)) return b | BTN.ATTACK;
+  }
+  return repeatTrigger(st, b);
+}
+
+const ALT_ICON = { awp: 'i-scope', usp: 'i-silencer', m4a1: 'i-silencer', glock: 'i-burst', knife: 'i-knife' };
+function updateTouchHud() {
+  const st = S.alive ? S.pred : null;
+  document.documentElement.classList.toggle('alive', !!st);
+  touch.show('buy', !!st && canBuyHere(st));
+  const action = st && (S.action || availableAction(st));
+  touch.show('action', !!action);
+  if (action) touch.el.action.textContent = action === 'plant' ? 'Poser la bombe' : 'Désamorcer';
+  if (!st) return;
+  touch.show('alt', !!ALT_ICON[st.weapon]);
+  if (ALT_ICON[st.weapon]) touch.icon('alt', ALT_ICON[st.weapon]);
+  touch.el.alt.classList.toggle('active', !!st.zoom);
+  touch.show('drop', st.weapon !== 'knife');
+  const bar = $('slots'), key = bar.textContent + window.innerWidth;
+  if (S.slotsKey !== key && bar.lastElementChild) { // the drop button follows the last weapon
+    S.slotsKey = key;
+    touch.el.drop.style.left = bar.lastElementChild.getBoundingClientRect().right + 4 + 'px';
+  }
+}
+
+function canBuyHere(st) {
+  const g = S.game;
+  if (!g) return false;
+  if (g.ph === 'warmup') return true;
+  if (g.ph !== 'freeze' && g.ph !== 'live') return false;
+  const elapsed = RULES.roundTime - (g.pe - serverNow()) / 1000; // since the end of the freeze time
+  if (g.ph === 'live' && elapsed > RULES.buyTime - RULES.freezeTime) return false;
+  return S.world.inBuyZone(S.team, st.origin);
+}
 
 function openChat(team) {
   S.chatOpen = true;
   S.chatTeam = team;
   keys.clear();
   mouseButtons = 0;
+  unlockPointer();
   const inp = $('chatInput');
   inp.classList.remove('hidden');
   inp.placeholder = team ? 'Message à l’équipe…' : 'Message à tous…';
   inp.value = '';
   $('chat').classList.add('open');
-  unlockPointer();
-  setTimeout(() => inp.focus(), 0);
+  if (S.touch) inp.focus(); // within the touch event, or iOS keeps its keyboard closed
+  else setTimeout(() => inp.focus(), 0);
 }
 
 function closeChat(sendIt) {
@@ -566,6 +820,7 @@ function currentButtons() {
     const m = mouseButtons | mouseClicks;
     if (m & 1) b |= BTN.ATTACK;
     if (m & 2) b |= BTN.ATTACK2;
+    if (S.touch) b |= touchButtons();
   }
   mouseClicks = 0;
   return b;
@@ -757,7 +1012,7 @@ function onPhase(prev, ph) {
     for (const c of S.corpses) scene.remove(c.root);
     S.corpses = [];
     effects.clearDecals();
-    hud.center('Manche ' + S.game.rn, 'Achetez votre équipement (B)', 2500);
+    hud.center('Manche ' + S.game.rn, S.touch ? 'Achetez votre équipement' : 'Achetez votre équipement (B)', 2500);
   }
   if (ph === 'live' && prev === 'freeze') audio.radio('go');
 }
@@ -897,6 +1152,8 @@ function handleEvent(ev, priv = false) {
     case 'spawn': {
       if (Number.isFinite(ev.yaw)) { S.yaw = ev.yaw; S.pitch = 0; }
       S.pred = null;
+      touch.setDuck(false);
+      autoFire.reset();
       S.everSpawned = true;
       S.spectateId = 0;
       break;
@@ -1250,17 +1507,18 @@ function updateCamera(now, alpha, dt) {
         const tr = S.world.traceLine(eye, want);
         const cam = [eye[0] + (want[0] - eye[0]) * tr.fraction * 0.95, eye[1] + (want[1] - eye[1]) * tr.fraction * 0.95, eye[2] + (want[2] - eye[2]) * tr.fraction * 0.95];
         setCameraFrom(cam, Math.max(-30, Math.min(60, S.pitch)), S.yaw);
-        spectText = 'Spectateur : ' + playerName(S.spectateId) + ' · clic pour changer';
+        spectText = 'Spectateur : ' + playerName(S.spectateId) + (S.touch ? ' · touchez l’écran pour changer' : ' · clic pour changer');
       } else {
         // free fly
         const fc = S.freeCam || { origin: [0, 0, 300] };
         const { forward, right } = angleVectors(S.pitch, S.yaw);
         const sp = (keys.has('ShiftLeft') ? 900 : 450) * dt;
         const mv = [0, 0, 0];
-        if (keys.has('KeyW')) { mv[0] += forward[0]; mv[1] += forward[1]; mv[2] += forward[2]; }
-        if (keys.has('KeyS')) { mv[0] -= forward[0]; mv[1] -= forward[1]; mv[2] -= forward[2]; }
-        if (keys.has('KeyD')) { mv[0] += right[0]; mv[1] += right[1]; }
-        if (keys.has('KeyA')) { mv[0] -= right[0]; mv[1] -= right[1]; }
+        const stick = touch.moveBits;
+        if (keys.has('KeyW') || stick & BTN.FORWARD) { mv[0] += forward[0]; mv[1] += forward[1]; mv[2] += forward[2]; }
+        if (keys.has('KeyS') || stick & BTN.BACK) { mv[0] -= forward[0]; mv[1] -= forward[1]; mv[2] -= forward[2]; }
+        if (keys.has('KeyD') || stick & BTN.RIGHT) { mv[0] += right[0]; mv[1] += right[1]; }
+        if (keys.has('KeyA') || stick & BTN.LEFT) { mv[0] -= right[0]; mv[1] -= right[1]; }
         if (keys.has('Space')) mv[2] += 1;
         if (S.connected && !anyMenuOpen() && !S.chatOpen) {
           fc.origin[0] += mv[0] * sp; fc.origin[1] += mv[1] * sp; fc.origin[2] += mv[2] * sp;
@@ -1268,7 +1526,7 @@ function updateCamera(now, alpha, dt) {
         fc.pitch = S.pitch; fc.yaw = S.yaw;
         S.freeCam = fc;
         setCameraFrom(fc.origin, S.pitch, S.yaw);
-        if (S.connected) spectText = S.team === SPEC ? 'Mode spectateur libre · M pour choisir une équipe' : 'En attente de la prochaine manche…';
+        if (S.connected) spectText = S.team === SPEC ? 'Mode spectateur libre · ' + (S.touch ? 'menu' : 'M') + ' pour choisir une équipe' : 'En attente de la prochaine manche…';
       }
     }
     if (S.team !== SPEC && S.connected && S.game && S.game.ph === 'warmup' && !S.alive && S.everSpawned) spectText = 'Réapparition…';
@@ -1313,7 +1571,7 @@ function updateHud(now) {
     const it = currentItem(st);
     hud.setAmmo(st.weapon, it && it.clip !== undefined ? it.clip : null, it ? it.reserve : 0,
       it && it.sil ? 'Silencieux' : it && it.burst ? 'Rafale' : '');
-    hud.setSlots(st.slots, st.weapon);
+    hud.setSlots(st.slots, st.weapon, S.touch);
     hud.setIcons(!!st.slots[5], !!S.priv.kit);
     // crosshair gap follows movement and spray (CS dynamic crosshair)
     const speed = Math.hypot(st.velocity[0], st.velocity[1]);
@@ -1354,12 +1612,42 @@ function updateHud(now) {
   }
   if (aim) hud.aimName(playerName(aim), playerTeam(aim), playerTeam(aim) === S.team);
   else hud.aimName(null);
+  if (S.touch) updateTouchHud();
 }
 
 // ------------------------------------------------------------------ main loop
 
 let last = performance.now();
 let fpsCount = 0, fpsTime = last;
+
+// Phones: called once per second while playing. Renders fewer pixels when the frame rate is low, one step at a
+// time, and takes a step back if it did not help (iPhones cap pages at 30 fps in low power mode).
+const adapt = { slow: 0, before: 0, wait: 0, sum: 0, done: false };
+function adaptResolution() {
+  if (adapt.done) return;
+  if (adapt.wait > 0) {
+    if (--adapt.wait < 3) adapt.sum += S.fps; // skip the second in which the buffers were reallocated
+    if (adapt.wait > 0) return;
+    if (adapt.sum / 3 < adapt.before * 1.1) { adapt.undo(); adapt.done = true; applyQuality(); }
+    adapt.sum = adapt.slow = 0;
+    return;
+  }
+  adapt.slow = S.fps < 45 ? adapt.slow + 1 : 0;
+  adapt.sum = adapt.slow ? adapt.sum + S.fps : 0;
+  if (adapt.slow < 4) return;
+  adapt.before = adapt.sum / adapt.slow;
+  if (settings.quality === 'high') {
+    settings.quality = qualityInput.value = 'low';
+    adapt.undo = () => { settings.quality = qualityInput.value = 'high'; };
+  } else if (resolutionScale > 0.5) {
+    const was = resolutionScale;
+    resolutionScale *= 0.8;
+    adapt.undo = () => { resolutionScale = was; };
+  } else { adapt.done = true; return; }
+  adapt.sum = 0;
+  adapt.wait = 4;
+  applyQuality();
+}
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -1370,7 +1658,9 @@ function frame(now) {
   if (now - fpsTime > 1000) {
     S.fps = fpsCount; fpsCount = 0; fpsTime = now;
     // One automatic downgrade if a high-quality session runs slowly (only while actually playing, tab visible).
-    if (S.alive && inGame() && !document.hidden && settings.quality === 'high' && !S.autoLowered) {
+    if (HANDHELD) {
+      if (S.alive && inGame() && !document.hidden) adaptResolution();
+    } else if (S.alive && inGame() && !document.hidden && settings.quality === 'high' && !S.autoLowered) {
       S.slowSeconds = S.fps < 40 ? (S.slowSeconds || 0) + 1 : 0;
       if (S.slowSeconds >= 6) {
         S.autoLowered = true;
@@ -1391,6 +1681,7 @@ function frame(now) {
     if (keys.has('ArrowDown')) S.pitch = Math.min(89, S.pitch + pitchSpeed * dt);
   }
   if (S.connected && S.mapReady) {
+    updateAimAssist(dt);
     S.acc += dt;
     let n = 0;
     while (S.acc >= TICK_DT && n < 16) { tick(); S.acc -= TICK_DT; n++; }

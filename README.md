@@ -20,6 +20,24 @@ On crée une partie, on envoie le lien (ou le code à 5 caractères) et les autr
 | Y / U | chat général / équipe |
 | Flèches | viser au clavier (utile si la souris ne peut pas être capturée) |
 
+### Sur téléphone ou tablette
+
+Le même lien marche sur mobile : les commandes tactiles s'affichent toutes seules (`?touch=1` ou `?touch=0` pour forcer). Le jeu se joue à l'horizontale.
+
+| Geste | Action |
+|---|---|
+| Pouce gauche | se déplacer : pousser un peu pour marcher sans bruit, à fond pour courir |
+| Pouce droit | viser en glissant, y compris depuis les boutons de tir, saut, etc. |
+| **AUTO** | tir automatique : tire dès que le viseur est sur un ennemi visible (activé par défaut, un appui le coupe) |
+| Boutons | tirer, sauter, s'accroupir (reste enclenché), recharger, lunette / silencieux / rafale, lâcher l'arme |
+| Barre du bas | toucher une arme pour la prendre |
+| **Poser** / **Désamorcer** / panier | apparaissent quand ils servent ; maintenir pour poser ou désamorcer |
+
+- Le tir automatique a un temps de réaction de 0,13 s, tire par rafales de loin, et ne tire ni sur un allié, ni à travers un mur. L'AWP attend la lunette et l'arrêt.
+- L'aide à la visée ralentit la vue près d'un ennemi visible et la rapproche doucement de lui, seulement quand un doigt est posé. Les deux se coupent dans le menu.
+- Android passe en plein écran horizontal. L'iPhone ne le permet pas à une page web : Partager → « Sur l'écran d'accueil » pour jouer en plein écran.
+- La résolution baisse d'elle-même si le téléphone ne suit pas.
+
 Règles reprises de CS 1.6 : freeze time, achat en zone de spawn, économie (800 $ au départ, 300 $ par frag, bonus de défaite progressif), bombe C4 (pose en 3 s sur les sites A/B, explosion à 40 s, désamorçage en 10 s, 5 s avec le kit), vitres cassables, armes ramassables, pas de tir allié. Le match se gagne en 16 manches.
 
 ## Lancer en local
@@ -38,9 +56,10 @@ Node ≥ 20. Le port se règle avec `PORT`. En production, mettre `NODE_ENV=prod
   - `bsp.js` : parseur BSP v30 GoldSrc (entités, hulls, lightmaps, avec correction des écarts d'un luxel du compilateur).
   - `collision.js` : traces dans les clip hulls (portage de `SV_RecursiveHullCheck`), brush entities, échelles, sites de bombe.
   - `pmove.js` : mouvement joueur porté de `pm_shared` (HL/CS 1.6) : friction, air-strafe, marches, accroupi, échelles, stamina du saut.
+  - `touch-assist.js` : aides tactiles (manche virtuel, tir automatique, aide à la visée), utilisées par le client seul ; le serveur ne fait pas de différence entre les joueurs.
   - `sim.js` : simulation par commande (mouvement et armes) avec la dispersion, le recul (`KickBack`) et la précision de CS 1.6, sur un aléa partagé.
 - `server/` : serveur autoritaire à 64 ticks/s, salles par code, snapshots à 32 Hz, **lag compensation** (rembobinage jusqu'à 400 ms), anti speed-hack (crédit de commandes), règles de manche, bombe et économie.
-- `client/` : three.js, prédiction côté client avec réconciliation, interpolation des autres joueurs (100 ms), lightmaps d'origine de la map, matériaux photo (normal et roughness maps), bloom, tone mapping ACES, MSAA, personnages animés, sons réels (enregistrements CC0) et synthétisés (WebAudio).
+- `client/` : `touch.js` pour les commandes tactiles, three.js, prédiction côté client avec réconciliation, interpolation des autres joueurs (100 ms), lightmaps d'origine de la map, matériaux photo (normal et roughness maps), bloom, tone mapping ACES, MSAA, personnages animés, sons réels (enregistrements CC0) et synthétisés (WebAudio).
 
 ## Crédits et licences
 

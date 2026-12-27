@@ -2,7 +2,7 @@
 // (SV_RecursiveHullCheck, SV_HullPointContents) plus axis-aligned boxes for players.
 
 import { CONTENTS } from './bsp.js';
-import { PLAYER_MINS, PLAYER_MAXS, BSP_HULL_FOR } from './constants.js';
+import { PLAYER_MINS, PLAYER_MAXS, BSP_HULL_FOR, RULES } from './constants.js';
 
 const DIST_EPSILON = 0.03125;
 
@@ -308,6 +308,11 @@ export class World {
       if (this.entPointContents(l, origin, hullIndex) !== CONTENTS.EMPTY) return l;
     }
     return null;
+  }
+
+  // The map has no func_buyzone: buying is allowed around the team's spawn points.
+  inBuyZone(team, o) {
+    return this.spawns[team].some((s) => Math.hypot(s.origin[0] - o[0], s.origin[1] - o[1]) < RULES.buyZoneRadius && Math.abs(s.origin[2] - o[2]) < 160);
   }
 
   inBombTarget(origin) {

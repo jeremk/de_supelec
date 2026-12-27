@@ -1,0 +1,16 @@
+{
+  "name": "de_supelec",
+  "short_name": "de_supelec",
+  "description": "Counter-Strike-like multijoueur dans le navigateur, sur la map de_supelec.",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0d0f12",
+  "theme_color": "#0d0f12",
+  "icons": [
+    { "src": "/client/assets/icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/client/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

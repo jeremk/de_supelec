@@ -32,6 +32,7 @@ const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.bsp': 'application/octet-stream', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
   '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.wav': 'audio/wav',
+  '.webmanifest': 'application/manifest+json',
 };
 const NO_GZIP = new Set(['.jpg', '.png']);
 const JSM_ROOT = path.join(ROOT, 'node_modules', 'three', 'examples', 'jsm');
