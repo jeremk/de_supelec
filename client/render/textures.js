@@ -485,9 +485,9 @@ G.chalkboard = (ctx, w, h, seed) => {
   for (let i = 0; i < 14; i++) { ctx.save(); ctx.translate(r() * w, r() * h); ctx.rotate(r() * 0.6 - 0.3); ctx.fillRect(-w * 0.12, 0, w * 0.24, h * 0.07); ctx.restore(); }
   ctx.globalAlpha = 0.75; ctx.fillStyle = '#e8ece4';
   const lines = ['rot E = - ∂B/∂t', 'div B = 0', 'rot H = j + ∂D/∂t', 'div D = ρ', 'S(f) = |H(f)|² · E(f)', 'x(t) = Σ aₖ e^(2iπkt/T)', 'P = 3 V I cos φ', 'Z = R + jLω + 1/jCω'];
-  const fs = h * 0.075;
+  const fs = h * 0.068;
   ctx.font = `italic ${fs}px "Segoe Print", "Comic Sans MS", cursive`; ctx.textBaseline = 'top';
-  lines.forEach((l, i) => ctx.fillText(l, w * (0.04 + (i % 4 > 1 ? 0.26 : 0) + (i > 3 ? 0.5 : 0)) + r() * w * 0.02, h * (i % 2 ? 0.62 : 0.14) + r() * h * 0.08));
+  lines.forEach((l, i) => ctx.fillText(l, w * (0.04 + (i % 4 > 1 ? 0.24 : 0) + (i > 3 ? 0.48 : 0)) + r() * w * 0.02, h * (i % 2 ? 0.62 : 0.14) + r() * h * 0.08));
   ctx.globalAlpha = 1; ctx.fillStyle = '#b9b7ae';
   ctx.fillRect(0, 0, w, h * 0.02); ctx.fillRect(0, h * 0.98, w, h * 0.02); ctx.fillRect(0, h * 0.49, w, h * 0.02); ctx.fillRect(w * 0.497, 0, w * 0.006, h);
 };
@@ -507,6 +507,46 @@ G.plate = (ctx, w, h, text) => {
   ctx.fillText(text, w / 2, h * 0.53);
   ctx.textAlign = 'left';
 };
+// Board above the pizza stand.
+G.menu = (ctx, w, h) => {
+  ctx.fillStyle = '#26302c'; ctx.fillRect(0, 0, w, h);
+  ctx.textBaseline = 'middle'; ctx.fillStyle = '#f2ede0';
+  ['Margherita', 'Reine', 'Quatre fromages', 'Orientale', 'Chorizo', 'Végétarienne'].forEach((t, i) => {
+    const x = w * (i < 3 ? 0.06 : 0.42), y = h * (0.22 + (i % 3) * 0.28);
+    ctx.font = `600 ${h * 0.15}px "Segoe UI", Arial, sans-serif`; ctx.fillText(t, x, y);
+  });
+  drawPizza(ctx, w * 0.86, h * 0.5, h * 0.42, true);
+};
+// Dark floor tiles behind the counters.
+G.darkTiles = (ctx, w, h, seed) => {
+  const r = rng(seed), n = 4, t = w / n;
+  ctx.fillStyle = '#6f6c66'; ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < n * n; i++) {
+    const v = 44 + r() * 14;
+    ctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
+    ctx.fillRect((i % n) * t + t * 0.03, Math.floor(i / n) * t + t * 0.03, t * 0.94, t * 0.94);
+  }
+};
+// A pizza seen from above: frozen (pale, frosted) or cooked.
+export function drawPizza(ctx, x, y, R, cooked) {
+  const r = rng(7), disc = (px, py, pr, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill(); };
+  disc(x, y, R, cooked ? '#b8712f' : '#e6dcc6');
+  disc(x, y, R * 0.94, cooked ? '#d4934a' : '#efe7d6');
+  disc(x, y, R * 0.82, cooked ? '#b8361c' : '#cf8f80');
+  for (let i = 0; i < 46; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * R * 0.72;
+    disc(x + Math.cos(a) * d, y + Math.sin(a) * d, R * (0.06 + r() * 0.1), cooked ? ['#eebb4e', '#f3cd6b', '#dc9a3a'][i % 3] : ['#f0eada', '#e9e2cf', '#f6f2e8'][i % 3]);
+  }
+  for (let i = 0; i < 9; i++) {
+    const a = i * 2.4, d = R * (0.18 + 0.055 * i);
+    disc(x + Math.cos(a) * d, y + Math.sin(a) * d, R * 0.1, cooked ? '#8e2417' : '#c98c84');
+    disc(x + Math.cos(a + 1) * d, y + Math.sin(a + 1) * d, R * 0.045, cooked ? '#2b2a22' : '#7c7f78');
+  }
+  if (cooked) return;
+  ctx.globalAlpha = 0.5;
+  for (let i = 0; i < 90; i++) { const a = r() * Math.PI * 2, d = Math.sqrt(r()) * R * 0.92; disc(x + Math.cos(a) * d, y + Math.sin(a) * d, R * 0.025, '#ffffff'); }
+  ctx.globalAlpha = 1;
+}
 G.signRU = (ctx, w, h) => {
   signBase(ctx, w, h, '#f1efe8', '#c0392b');
   text(ctx, 'RU', w * 0.5, h * 0.42, h * 0.5, '#c0392b');
@@ -717,6 +757,9 @@ const MAP = {
   tk_steeldoor: (c, w, h) => G.steelGrate(c, w, h),
   but: (c, w, h) => G.goal(c, w, h),
   cafet: (c, w, h) => G.plate(c, w, h, 'Cafétéria'),
+  pizzeria: (c, w, h) => G.plate(c, w, h, 'Pizzéria'),
+  pizza_menu: (c, w, h) => G.menu(c, w, h),
+  carrelage: (c, w, h, s) => G.darkTiles(c, w, h, s),
   bib_books: (c, w, h, s) => G.books(c, w, h, s),
   bib_books2: (c, w, h, s) => G.books(c, w, h, s),
   chalkboard: (c, w, h, s) => G.chalkboard(c, w, h, s),

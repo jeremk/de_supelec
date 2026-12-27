@@ -3,7 +3,7 @@
 
 import * as THREE from '/vendor/three.module.js';
 import { FACE_INTS, FACE_FLOATS } from '/shared/mapdata.js';
-import { generateTexture, isSky, baseTextureName, drawSupelecLogo, drawMural, LOGO_ASPECT } from './textures.js';
+import { generateTexture, isSky, baseTextureName, drawSupelecLogo, drawMural, drawPizza, LOGO_ASPECT } from './textures.js';
 import { PHOTO, photoMaterial, FLOOR_Z, STOREY } from './materials.js';
 
 // Quake (x fwd, y left, z up) -> three (x, y up, z = -y)
@@ -16,10 +16,13 @@ const WALL_LOGOS = [
   { at: [30, 3200, 318], n: [0, -1], w: 130 }, // gym, above the goal
   { at: [-900, 3183, 352], n: [0, -1], w: 60 }, // library
   { at: [1163, 2200, 325], n: [-1, 0], w: 100 }, // main hall
-  { at: [-147, -1098, 325], n: [0, -1], w: 100 }, // hall, counter-terrorist side
+  { at: [-127, -1550, 325], n: [1, 0], w: 100 }, // south entrance
   { at: [-1290, -1055, 325], n: [0, 1], w: 100 }, // room next to it
 ];
 
+// Conveyor oven of the pizza stand: centre and height of the belt, its half length, half length of the oven body,
+// speed (units per second) and distance between two pizzas.
+const OVEN = { x: -128, y: -980, z: 284, belt: 112, body: 56, speed: 9, gap: 56 };
 // Wall panel of the hall that carried the mural (the map's own dark panel): x range, plane y, z range.
 const MURAL = { x: [64, 439], y: -1098, z: [237, 378] };
 const GYM = { courtY0: 1148, courtY1: 3200, floor: 16 };
@@ -351,6 +354,7 @@ export class WorldRenderer {
     this.addCeilingLights();
     this.addWallLogos();
     this.addMural();
+    this.addPizzaOven();
     this.addCourtLines();
   }
 
@@ -465,6 +469,49 @@ export class WorldRenderer {
     this.group.add(mesh);
   }
 
+  // The belt runs from left to right: pizzas go in frozen and come out cooked.
+  addPizzaOven() {
+    const canvas = (w, h, draw) => {
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      draw(cv.getContext('2d'));
+      const map = new THREE.CanvasTexture(cv);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = Math.min(8, this.maxAniso);
+      return map;
+    };
+    const light = new THREE.Color(0.75, 0.72, 0.66);
+    const mesh = canvas(32, 32, (c) => { c.fillStyle = '#2b2b2b'; c.fillRect(0, 0, 32, 32); c.fillStyle = '#9a9c9e'; c.fillRect(0, 0, 5, 32); c.fillRect(0, 0, 32, 4); });
+    mesh.wrapS = mesh.wrapT = THREE.RepeatWrapping;
+    mesh.repeat.set(OVEN.belt * 2 / 4, 10);
+    const belt = new THREE.Mesh(new THREE.PlaneGeometry(OVEN.belt * 2, 40), new THREE.MeshBasicMaterial({ map: mesh, color: light }));
+    belt.rotation.x = -Math.PI / 2;
+    q2t([OVEN.x, OVEN.y, OVEN.z + 0.2], belt.position);
+    this.group.add(belt);
+    const top = (cooked) => new THREE.MeshBasicMaterial({ color: light, map: canvas(256, 256, (c) => drawPizza(c, 128, 128, 128, cooked)) });
+    const looks = [false, true].map((cooked) => {
+      const crust = new THREE.MeshBasicMaterial({ color: new THREE.Color(cooked ? '#a8662c' : '#d8cdb6').multiply(light) });
+      return [crust, top(cooked), crust];
+    });
+    const disc = new THREE.CylinderGeometry(16, 16, 1.6, 28);
+    const pizzas = Array.from({ length: Math.round(OVEN.belt * 2 / OVEN.gap) }, () => new THREE.Mesh(disc, looks[0]));
+    this.group.add(...pizzas);
+    this.oven = { mesh, pizzas, looks };
+    this.runOven(0);
+  }
+
+  runOven(seconds) {
+    const { mesh, pizzas, looks } = this.oven, run = seconds * OVEN.speed, length = pizzas.length * OVEN.gap;
+    mesh.offset.x = -(run / 4) % 1;
+    pizzas.forEach((p, i) => {
+      const d = (run + i * OVEN.gap) % length - OVEN.belt; // along the belt, 0 in the middle of the oven
+      const end = OVEN.belt - 16 - Math.abs(d); // laid down and taken away at the ends of the belt
+      p.visible = end > 0;
+      p.material = looks[d > 0 ? 1 : 0];
+      q2t([OVEN.x + d, OVEN.y, OVEN.z + 1], p.position);
+    });
+  }
+
   setBroken(index, broken) {
     const m = this.breakableMeshes.get(index);
     if (m) m.visible = !broken;
@@ -472,5 +519,6 @@ export class WorldRenderer {
 
   update(camera) {
     this.skyUniforms.camPos.value.copy(camera.position);
+    this.runOven(performance.now() / 1000);
   }
 }
