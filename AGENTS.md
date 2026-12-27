@@ -81,7 +81,7 @@ Do not skip or loosen a test to get a green run.
 | `client/main.js` | Create, join, every menu, chat, spectating after death, losing and recapturing the mouse |
 | `client/render/` | Screenshots in first person and from the other player's view, of both spawns, both sites and the courtyard, in high and low quality |
 | `client/audio.js` | No loading error in the console. A human has to listen |
-| `shared/bsp.js`, `maps/` | Both spawns, both sites, all the routes below |
+| `shared/mapdata.js`, `maps/`, `tools/map/` | Both spawns, both sites, all the routes below |
 
 A change in `shared/` runs on both sides. If the server and the client disagree, the player snaps back: play it with latency.
 
@@ -268,8 +268,8 @@ Game coordinates, usable as they are with `walk()`, in this direction only: walk
 | Route | Points |
 |---|---|
 | T spawn to CT spawns | `WEST` and `EAST` above. Windows have to be broken |
-| T spawn to site A | `[896,3488] [-96,3456] [-96,3328] [0,3264] [32,3296] [64,3328] [-64,3360] [-96,3424] [-128,3456] [-384,3456] [-384,2720] [32,2304]` |
-| West CT spawns to site B | `[-1024,-704] [-1024,-1128] [-1160,-1128,'crouch'] [-1304,-1264] [-1500,-1450]`. Go through the entrance crouched |
+| T spawn to site A | `[896,3488] [-96,3456] [-96,3264] [175,3260] [175,3365] [-60,3365] [-128,3456] [-384,3456] [-384,2720] [32,2304]` |
+| West CT spawns to site B | `[-1024,-704] [-1010,-1175] [-1100,-1138] [-1220,-1130] [-1225,-1227] [-1400,-1227] [-1450,-1280] [-1450,-1420]`. Follows the aisle between the tables |
 
 To plant: stand on the site as the bomb carrier, press `Digit5`, wait a second, hold the left button for 3 s. To defuse: aim at the bomb and hold `KeyE` for 10 s, or 5 s with the kit.
 

@@ -140,7 +140,7 @@ test('freeze time blocks movement, live allows it', () => {
   steps(room, Math.ceil(RULES.freezeTime * 1000 / TICK_MS));
   assert.equal(room.phase, 'live');
   const o2 = [...a.sim.origin];
-  for (let i = 0; i < 64; i++) { cmd(room, a, { buttons: BTN.FORWARD, yaw: 270 }); room.step(); }
+  for (let i = 0; i < 64; i++) { cmd(room, a, { buttons: BTN.FORWARD, yaw: 90 }); room.step(); } // north: open from every T spawn
   assert.ok(Math.hypot(a.sim.origin[0] - o2[0], a.sim.origin[1] - o2[1]) > 100, 'moves when live');
 });
 
