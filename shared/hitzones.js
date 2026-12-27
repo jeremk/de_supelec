@@ -1,3 +1,4 @@
+// Not named after hit boxes: ad blockers refuse any file called like the old HitBox tracker.
 // Player hitboxes (relative to the player origin) and ray tests. Shared so that the
 // rendered player model and the server hit registration agree.
 

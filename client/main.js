@@ -8,7 +8,7 @@ import {
 } from '/shared/constants.js';
 import { simulateCmd, unpackSimState, currentItem } from '/shared/sim.js';
 import { angleVectors } from '/shared/pmove.js';
-import { rayPlayer, playerBox } from '/shared/hitbox.js';
+import { rayPlayer, playerBox } from '/shared/hitzones.js';
 import { EffectComposer } from '/vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '/vendor/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '/vendor/jsm/postprocessing/UnrealBloomPass.js';

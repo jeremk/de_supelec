@@ -6,7 +6,7 @@ import {
   TICK_MS, SNAPSHOT_EVERY, BTN, RULES, WEAPONS, EQUIP, TEAM, HITGROUP, HITGROUP_MULT, MAX_UNLAG_MS, WEAPON_INDEX,
 } from '../shared/constants.js';
 import { newSimState, simulateCmd, giveWeapon, deploy, bestWeapon, packSimState, currentItem } from '../shared/sim.js';
-import { rayPlayer, playerBox } from '../shared/hitbox.js';
+import { rayPlayer, playerBox } from '../shared/hitzones.js';
 
 const PHASE = { WARMUP: 'warmup', FREEZE: 'freeze', LIVE: 'live', OVER: 'over', MATCHOVER: 'matchover' };
 const T = TEAM.T, CT = TEAM.CT, SPEC = TEAM.SPEC;
