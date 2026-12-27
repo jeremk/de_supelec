@@ -1,39 +1,58 @@
-// Photo-scanned CC0 materials (ambientCG.com and polyhaven.com, CC0 1.0) mapped onto the map's original texture names.
+// Materials for the map's surfaces: redrawn campus materials (campus.js) and photo-scanned CC0 ones
+// (ambientCG.com and polyhaven.com, CC0 1.0), mapped onto the map's original texture names.
 // tint multiplies the albedo; size is the real-world size (game units, ~1 inch) covered by one repeat of the photo,
 // so tiling is right whatever the original texture's declared size and aspect.
 
 import * as THREE from '/vendor/three.module.js';
+import { isCampus, campusMaterial } from './campus.js';
 
 export const PHOTO = {
-  fifties_wall03: { id: 'PaintedPlaster017', size: 96, tint: [0.82, 0.76, 0.66], normal: 0.9 },
-  generic99: { id: 'PaintedPlaster017', size: 96, tint: [0.72, 0.72, 0.7], normal: 0.8 },
-  murblanc: { id: 'PaintedPlaster017', size: 96, tint: [0.85, 0.84, 0.8], normal: 0.8 },
-  murrouge: { id: 'PaintedPlaster017', size: 96, tint: [0.7, 0.13, 0.1], normal: 0.8 },
-  murorange: { id: 'PaintedPlaster017', size: 96, tint: [0.92, 0.45, 0.12], normal: 0.8 },
-  murvert: { id: 'PaintedPlaster017', size: 96, tint: [0.27, 0.52, 0.22], normal: 0.8 },
-  tnnl_crt1b: { id: 'Tiles043', size: 128, tint: [0.7, 0.7, 0.69], normal: 1, spec: 0.35 },
-  c1a1_flr2c: { id: 'Tiles043', size: 128, tint: [0.78, 0.76, 0.72], normal: 1, spec: 0.35 },
+  fifties_wall03: { id: 'PaintedPlaster017', size: 128, tint: [0.98, 0.92, 0.82], normal: 0.2, spec: 0.1 },
+  generic99: { id: 'PaintedPlaster017', size: 128, tint: [0.95, 0.93, 0.88], normal: 0.2, spec: 0.1 },
+  murblanc: { id: 'PaintedPlaster017', size: 128, tint: [1, 0.97, 0.9], normal: 0.2, spec: 0.1 },
+  murrouge: { id: 'redPanel', size: 96, tint: [1, 1, 1], normal: 1, spec: 0.5 },
+  murorange: { id: 'PaintedPlaster017', size: 128, tint: [1, 0.42, 0.11], normal: 0.25, spec: 0.3 },
+  murvert: { id: 'PaintedPlaster017', size: 128, tint: [0.3, 0.6, 0.24], normal: 0.25, spec: 0.3 },
+  tnnl_crt1b: { id: 'stoneFloor', size: 128, tint: [1, 1, 1], normal: 0.5, spec: 0.8 },
+  c1a1_flr2c: { id: 'stoneFloor', size: 128, tint: [1, 1, 1], normal: 0.5, spec: 0.8 },
   ikgrndte: { id: 'Tiles043', size: 128, tint: [0.9, 0.62, 0.45], normal: 1, spec: 0.25 },
-  core_urban_027: { id: 'OfficeCeiling005', size: 384, tint: [0.82, 0.82, 0.8], normal: 1 },
-  tk_fabricblu: { id: 'Carpet012', size: 64, tint: [1, 1, 1.05], normal: 1, spec: 0 },
+  core_urban_027: { id: 'slatCeiling', size: 80, tint: [1, 1, 1], normal: 0.8, spec: 0.25 },
+  tk_fabricblu: { id: 'Carpet012', size: 64, tint: [1.5, 1.5, 1.6], normal: 1, spec: 0 },
   cstrike_fj2dock: { id: 'WoodFloor051', size: 85, tint: [0.9, 0.85, 0.8], normal: 1, spec: 0.3 },
   c1a4_silo2b: { id: 'Concrete034', size: 128, tint: [0.9, 0.9, 0.88], normal: 1 },
   cstrike_ca2st: { id: 'Concrete034', size: 128, tint: [0.95, 0.92, 0.86], normal: 1 },
   generic102b: { id: 'Concrete034', size: 128, tint: [0.78, 0.78, 0.76], normal: 1 },
   c1a0_labglu: { id: 'Concrete034', size: 128, tint: [0.88, 0.88, 0.86], normal: 1 },
-  c3a2a_tnk1b: { id: 'Metal032', size: 64, tint: [0.5, 0.6, 0.48], normal: 1, spec: 0.6 },
+  c3a2a_tnk1b: { id: 'PaintedPlaster017', size: 128, tint: [0.2, 0.22, 0.42], normal: 0.25, spec: 0.25 },
   generic015m: { id: 'Metal032', size: 64, tint: [0.8, 0.8, 0.8], normal: 1, spec: 0.6 },
-  tnnl_flr1: { id: 'metal_plate', size: 60, tint: [0.8, 0.8, 0.78], normal: 1, spec: 0.6 },
+  tnnl_flr1: { id: 'Concrete034', size: 128, tint: [1.25, 1.0, 0.72], normal: 1 }, // faceted block next to the stands
   metal_bord01: { id: 'metal_plate', size: 60, tint: [0.85, 0.85, 0.85], normal: 1, spec: 0.6 },
   // Poly Haven (CC0)
-  core_urban_090: { id: 'brick_wall_001', size: 80, tint: [0.95, 0.9, 0.88], normal: 1, spec: 0.1 },
+  core_urban_090: { id: 'woodPanel', size: 96, tint: [1, 1, 1], normal: 0.7, spec: 0.35 },
   c1a3_dr1: { id: 'corrugated_iron', size: 80, tint: [0.85, 0.87, 0.88], normal: 1, spec: 0.5 },
   c1a3_dr1a: { id: 'corrugated_iron', size: 80, tint: [0.85, 0.87, 0.88], normal: 1, spec: 0.5 },
   lab1_door01: { id: 'metal_plate', size: 60, tint: [0.75, 0.8, 0.85], normal: 1, spec: 0.5 },
-  c1a3firedr01: { id: 'metal_plate', size: 60, tint: [0.75, 0.16, 0.12], normal: 1, spec: 0.4 },
-  c1a1_dr1b: { id: 'plywood', size: 96, tint: [0.8, 0.62, 0.45], normal: 1, spec: 0.2 },
-  tk_fabric: { id: 'dirty_carpet', size: 80, tint: [0.95, 0.9, 0.82], normal: 1, spec: 0 },
+  c1a3firedr01: { id: 'woodPanel', size: 96, tint: [1.15, 1.1, 1.05], normal: 0.7, spec: 0.35 },
+  c1a1_dr1b: { id: 'woodPanel', size: 96, tint: [1, 1, 1], normal: 0.7, spec: 0.35 },
+  tk_fabric: { id: 'Concrete034', size: 128, tint: [1.0, 0.86, 0.68], normal: 1 },
 };
+
+// Storeys of the building: floors at 17 and 237. "band" repaints a strip of wall, in units above the floor.
+export const FLOOR_Z = 17, STOREY = 220;
+Object.assign(PHOTO.c3a2a_tnk1b, { band: [35, 42], bandColor: [0.5, 0.47, 0.38] }); // pale handrail of the blue walls
+
+// The gym reuses the building's generic wall and carpet textures: tell its surfaces apart by position.
+const GYM = { x0: -576, x1: 669, y0: 1100, y1: 3626 };
+const GYM_SURFACES = {
+  fifties_wall03: { id: 'woodPanel', size: 96, tint: [1.05, 1, 1], normal: 0.7, spec: 0.25, band: [118, STOREY], bandColor: [0.72, 0.64, 0.53] },
+  tk_fabricblu: { id: 'sportsFloor', size: 160, tint: [1, 1, 1], normal: 0.5, spec: 0.35, border: [GYM.x0 + 16, -GYM.y1 + 16, GYM.x1 - 16, -716 - 16], borderColor: [0.05, 0.16, 0.1] },
+};
+
+// Material of a face: name is the base texture name, c its centre, top its highest point (game units).
+export function surfaceFor(name, c, top) {
+  const inGym = c[0] > GYM.x0 - 2 && c[0] < GYM.x1 + 2 && c[1] > GYM.y0 && c[1] < GYM.y1 + 2 && top < FLOOR_Z + STOREY - 8;
+  return (inGym && GYM_SURFACES[name]) || PHOTO[name];
+}
 
 const loader = new THREE.TextureLoader();
 const cache = new Map();
@@ -64,6 +83,10 @@ function load(url, srgb, maxAniso) {
 
 export function photoMaterial(id, maxAniso = 8) {
   let m = cache.get(id);
+  if (!m && isCampus(id)) {
+    m = campusMaterial(id, maxAniso);
+    cache.set(id, m);
+  }
   if (!m) {
     const base = `/client/assets/tex/${id}`;
     m = {

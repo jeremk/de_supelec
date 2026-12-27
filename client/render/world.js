@@ -3,13 +3,22 @@
 
 import * as THREE from '/vendor/three.module.js';
 import { computeLightmapLayout } from '/shared/bsp.js';
-import { generateTexture, isNoDraw, isSky, baseTextureName } from './textures.js';
-import { PHOTO, photoMaterial } from './materials.js';
+import { generateTexture, isNoDraw, isSky, baseTextureName, drawSupelecLogo, LOGO_ASPECT } from './textures.js';
+import { surfaceFor, photoMaterial, FLOOR_Z, STOREY } from './materials.js';
 
 // Quake (x fwd, y left, z up) -> three (x, y up, z = -y)
 export function q2t(v, out = new THREE.Vector3()) { return out.set(v[0], v[2], -v[1]); }
 
 const ATLAS_W = 2048;
+
+// Large school logos on blank walls: centre (game units), outward normal (x, y), width.
+const WALL_LOGOS = [
+  { at: [30, 3200, 318], n: [0, -1], w: 130 }, // gym, above the goal
+  { at: [-732, 2186, 325], n: [1, 0], w: 90 }, // gallery over the gym
+  { at: [1163, 2200, 325], n: [-1, 0], w: 100 }, // main hall
+  { at: [-147, -1098, 325], n: [0, -1], w: 100 }, // hall, counter-terrorist side
+  { at: [-1290, -1055, 325], n: [0, 1], w: 100 }, // room next to it
+];
 
 const VERT = /* glsl */`
 attribute vec2 lmuv;
@@ -35,6 +44,8 @@ void main() {
 // Linear workflow: albedo (sRGB texture, linearised on fetch) x baked GoldSrc lightmap (linearised),
 // plus normal-map relief and a little roughness-driven specular so photo materials read as real surfaces.
 const FRAG = /* glsl */`
+#define FLOOR_Z ${FLOOR_Z.toFixed(1)}
+#define STOREY ${STOREY.toFixed(1)}
 uniform sampler2D map;
 uniform sampler2D lightmap;
 uniform sampler2D normalMap;
@@ -48,6 +59,10 @@ uniform float opacity;
 uniform float alphaTest;
 uniform float minLight;
 uniform float exposure;
+uniform vec2 band;
+uniform vec3 bandColor;
+uniform vec4 border;
+uniform vec3 borderColor;
 varying vec2 vUv;
 varying vec2 vLm;
 varying vec3 vN;
@@ -59,14 +74,21 @@ void main() {
   vec4 t = texture2D(map, uv);
   if (t.a < alphaTest) discard;
   vec3 albedo = t.rgb * tint;
-  vec3 lm = texture2D(lightmap, vLm).rgb * exposure;
+  float relief = 1.0;
+  if (band.y > band.x) { // painted strip at a given height of each storey
+    float h = mod(vWorld.y - FLOOR_Z, STOREY);
+    if (h > band.x && h < band.y) { albedo = bandColor; relief = 0.0; }
+  }
+  if (border.z > border.x && (any(lessThan(vWorld.xz, border.xy)) || any(greaterThan(vWorld.xz, border.zw)))) albedo = borderColor;
+  // Lift the shadows (these lightmaps were baked for a brighter, gamma-space renderer) and warm the light a little.
+  vec3 lm = (pow(texture2D(lightmap, vLm).rgb, vec3(0.62)) + 0.03) * vec3(1.04, 1.0, 0.92) * exposure;
   lm = max(lm, vec3(minLight));
   vec3 Nf = normalize(vN);
   vec3 N = Nf;
   float rough = 0.85;
   if (hasNormal > 0.5) {
     vec3 nm = texture2D(normalMap, uv).xyz * 2.0 - 1.0;
-    nm.xy *= normalStrength;
+    nm.xy *= normalStrength * relief;
     N = normalize(normalize(vT) * nm.x + normalize(vB) * nm.y + Nf * nm.z);
     rough = texture2D(roughMap, uv).r;
   }
@@ -80,7 +102,9 @@ void main() {
   float gloss = 1.0 - rough;
   float spec = pow(max(dot(N, H), 0.0), mix(6.0, 90.0, gloss)) * gloss * gloss * specular;
   float lum = dot(lm, vec3(0.299, 0.587, 0.114));
-  vec3 col = albedo * lm * detail + vec3(spec) * lum;
+  // polished surfaces catch the room's light at grazing angles
+  float graze = pow(1.0 - max(dot(N, V), 0.0), 4.0) * gloss * specular * 0.5;
+  vec3 col = albedo * lm * detail + vec3(spec) * lum + lm * graze;
   gl_FragColor = vec4(col, t.a * opacity);
 }`;
 
@@ -156,7 +180,7 @@ export class WorldRenderer {
     this.world = world;
     this.group = new THREE.Group();
     this.breakableMeshes = new Map(); // brushEnt index -> Object3D
-    this.lightUniforms = { exposure: { value: 0.85 } };
+    this.lightUniforms = { exposure: { value: 1.05 } };
     const skyTex = new THREE.TextureLoader().load('/client/assets/env/sky_2k.jpg');
     skyTex.colorSpace = THREE.SRGBColorSpace;
     skyTex.minFilter = THREE.LinearFilter; // no mipmaps: avoids a seam where the longitude wraps
@@ -174,8 +198,9 @@ export class WorldRenderer {
     this.build();
   }
 
-  texture(mi) {
-    let t = this.textures.get(mi);
+  texture(mi, photo) {
+    const key = mi + (photo ? photo.id : '');
+    let t = this.textures.get(key);
     if (t) return t;
     const mt = this.bsp.textures[mi];
     let canvasInfo;
@@ -197,13 +222,12 @@ export class WorldRenderer {
     tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.generateMipmaps = true;
-    const photo = PHOTO[baseTextureName(mt.name)];
     t = { tex, transparent: canvasInfo.transparent, light: canvasInfo.light, name: mt.name, width: mt.width, height: mt.height, photo };
     if (photo) {
       const pm = photoMaterial(photo.id, Math.min(8, this.maxAniso));
       t.tex = pm.color; t.normal = pm.normal; t.rough = pm.rough;
     }
-    this.textures.set(mi, t);
+    this.textures.set(key, t);
     return t;
   }
 
@@ -224,6 +248,10 @@ export class WorldRenderer {
       alphaTest: { value: 0 },
       minLight: { value: texInfo.light ? 1.4 : 0.0 },
       exposure: this.lightUniforms.exposure,
+      band: { value: new THREE.Vector2(...(ph?.band ?? [0, 0])) },
+      bandColor: { value: new THREE.Vector3(...(ph?.bandColor ?? [0, 0, 0])) },
+      border: { value: new THREE.Vector4(...(ph?.border ?? [0, 0, 0, 0])) },
+      borderColor: { value: new THREE.Vector3(...(ph?.borderColor ?? [0, 0, 0])) },
     };
     const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG });
     if (mode === 'alphatest' || texInfo.transparent) {
@@ -290,14 +318,18 @@ export class WorldRenderer {
       }
       if (isNoDraw(name)) continue;
 
-      let batch = batches.get(ti.miptex);
-      if (!batch) { batch = { pos: [], uv: [], lm: [], idx: [], nrm: [], ts: [], tt: [] }; batches.set(ti.miptex, batch); }
+      const centre = [0, 0];
+      let top = -Infinity;
+      for (let k = 0; k < verts.length; k++) { const p = V(k); centre[0] += p[0] / verts.length; centre[1] += p[1] / verts.length; top = Math.max(top, p[2]); }
+      const photo = surfaceFor(baseTextureName(name), centre, top);
+      const key = ti.miptex + (photo ? photo.id : '');
+      let batch = batches.get(key);
+      if (!batch) { batch = { mi: ti.miptex, photo, pos: [], uv: [], lm: [], idx: [], nrm: [], ts: [], tt: [] }; batches.set(key, batch); }
       const base = batch.pos.length / 3;
       const lp = info ? this.atlas.pos.get(fi) : null;
       // tangent frame in three.js space: s axis, and -t axis (v = -t)
       const sl = Math.hypot(ti.s[0], ti.s[1], ti.s[2]) || 1, tl = Math.hypot(ti.t[0], ti.t[1], ti.t[2]) || 1;
       // Photo materials tile by real-world size, so undo the mapper's per-face texture scale for them.
-      const photo = PHOTO[baseTextureName(name)];
       const su = photo ? 1 / sl : 1, tu = photo ? 1 / tl : 1;
       const tsx = ti.s[0] / sl, tsy = ti.s[2] / sl, tsz = -ti.s[1] / sl;
       const ttx = -ti.t[0] / tl, tty = -ti.t[2] / tl, ttz = ti.t[1] / tl;
@@ -325,7 +357,7 @@ export class WorldRenderer {
     }
 
     const group = new THREE.Group();
-    for (const [mi, batch] of batches) {
+    for (const batch of batches.values()) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(batch.pos, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(batch.uv, 2));
@@ -336,8 +368,9 @@ export class WorldRenderer {
       g.setIndex(batch.idx);
       g.computeBoundingSphere();
       g.computeBoundingBox();
-      const tex = this.texture(mi);
+      const tex = this.texture(batch.mi, batch.photo);
       const mesh = new THREE.Mesh(g, this.material(tex, mode));
+      mesh.userData.ceiling = tex.photo?.id === 'slatCeiling';
       if (typeof mode === 'object') mesh.renderOrder = 2;
       else if (tex.transparent || mode === 'alphatest') mesh.renderOrder = 1;
       group.add(mesh);
@@ -369,6 +402,49 @@ export class WorldRenderer {
       const obj = this.buildModel(ent.model, mode, ent.origin);
       if (ent.breakable) this.breakableMeshes.set(ent.index, obj);
       this.group.add(obj);
+    }
+    this.addCeilingLights();
+    this.addWallLogos();
+  }
+
+  // The map lights its corridors with point lights but has no visible fixtures: hang a fluorescent
+  // strip on the ceiling above each of them, along the slats.
+  addCeilingLights() {
+    const ray = new THREE.Raycaster();
+    const up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3();
+    const spots = [];
+    this.group.updateMatrixWorld(true);
+    const ceilings = this.group.children[0].children.filter((m) => m.userData.ceiling);
+    for (const e of this.bsp.entities) {
+      if (e.classname !== 'light' || !e.origin) continue;
+      const o = typeof e.origin === 'string' ? e.origin.split(' ').map(Number) : e.origin;
+      ray.set(q2t(o, at), up);
+      ray.far = 90;
+      const hit = ray.intersectObjects(ceilings, false)[0];
+      if (hit) spots.push(hit.point);
+    }
+    if (!spots.length) return;
+    const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(96, 2, 7), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.05, 1.75) }), spots.length);
+    const m = new THREE.Matrix4();
+    spots.forEach((p, i) => lamps.setMatrixAt(i, m.makeTranslation(p.x, p.y - 0.9, p.z)));
+    lamps.computeBoundingSphere();
+    this.group.add(lamps);
+  }
+
+  addWallLogos() {
+    const cv = document.createElement('canvas');
+    cv.width = 1024; cv.height = Math.round(1024 * LOGO_ASPECT);
+    drawSupelecLogo(cv.getContext('2d'), 16, 4, cv.width - 32); // the lettering is slightly wider than the panel
+    const map = new THREE.CanvasTexture(cv);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = Math.min(8, this.maxAniso);
+    const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, color: new THREE.Color(0.75, 0.73, 0.68) });
+    for (const { at, n, w } of WALL_LOGOS) {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, w * LOGO_ASPECT), mat);
+      q2t([at[0] + n[0] * 0.6, at[1] + n[1] * 0.6, at[2]], mesh.position);
+      mesh.rotation.y = Math.atan2(n[0], -n[1]);
+      mesh.renderOrder = 1;
+      this.group.add(mesh);
     }
   }
 
