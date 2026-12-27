@@ -58,6 +58,28 @@ class Bot {
   }
 }
 
+test('a room is created on the chosen map, and tells it before one joins', { timeout: 20000 }, async () => {
+  const srv = await startServer();
+  try {
+    for (const [asked, got] of [['residences', 'residences'], ['campus', 'campus'], ['constructor', 'ecole'], [undefined, 'ecole']]) {
+      const bot = new Bot(String(asked));
+      await bot.connect();
+      bot.send({ t: 'create', name: 'x', map: asked });
+      const w = await bot.waitFor((m) => m.t === 'welcome');
+      assert.equal(w.map, got);
+      const room = await fetch(`http://localhost:${PORT}/room?code=${w.code}`);
+      assert.deepEqual(await room.json(), { map: got });
+      bot.ws.close();
+    }
+    assert.equal((await fetch(`http://localhost:${PORT}/room?code=ZZZZZ`)).status, 404);
+    assert.equal(srv.stderr(), '');
+  } finally {
+    srv.proc.removeAllListeners('exit');
+    srv.proc.kill();
+    await new Promise((r) => srv.proc.on('close', r));
+  }
+});
+
 test('bots create, join by code, play rounds over WebSocket', { timeout: 60000 }, async () => {
   const srv = await startServer();
   try {

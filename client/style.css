@@ -54,7 +54,6 @@ html:not(.touch) .touch-only, html.touch .mouse-only { display: none !important;
 .row button.primary { flex: 1; padding: 12px; font-size: 16px; }
 .or { text-align: center; color: var(--muted); font-size: 13px; }
 #lobbyMsg { min-height: 20px; color: #ffb3ab; font-size: 14px; }
-#loadState { color: var(--muted); font-size: 13px; }
 .help { color: var(--muted); font-size: 13px; }
 .help summary { cursor: pointer; }
 .help ul { padding-left: 18px; margin: 8px 0 0; }

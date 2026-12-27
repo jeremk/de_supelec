@@ -1,24 +1,26 @@
 // Builds the game's map from the sources:  node tools/map/compile.mjs [--fast]
-//   maps/src/*.map (one file per zone) + maps/textures.json -> maps/de_supelec.dsm
-// --fast skips the bounced light.
+//   maps/src/*.map (one file per zone) + maps/textures.json -> maps/*.dsm, one per map of shared/maps.js
+// Name maps to build only those; --fast skips the bounced light.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packMap, FACE_INTS, FACE_FLOATS, BRUSH_INTS } from '../../shared/mapdata.js';
+import { MAPS } from '../../shared/maps.js';
 import { readMap } from './mapfile.mjs';
 import { bounds } from './geom.mjs';
 import { toSolid, bevels, visibleFaces, mergeFaces, fixJunctions } from './brushes.mjs';
 import { bake } from './light.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const LUXEL = 16; // game units per lightmap sample
+const LUXEL = 16; // game units per lightmap sample, unless textures.json says otherwise (coarser outdoors)
 
-export function build(sources, textures) {
+export function build(sources, textures, { drop } = {}) {
   const world = { keys: { classname: 'worldspawn', message: 'de_supelec' }, solids: [] };
   const list = [world];
   for (const { file, text } of sources) for (const e of readMap(text, file)) {
+    if (drop?.classes.includes(e.keys.classname) && drop.zones.includes(file.replace('.map', ''))) continue;
     const solids = e.brushes.map((b) => toSolid(b, file));
-    if (e.keys.classname === 'func_detail') for (const s of solids) s.detail = true;
+    if (e.keys.classname === 'func_detail') for (const s of solids) { s.detail = true; s.ghost = e.keys.solid === '0'; }
     if (['worldspawn', 'func_group', 'func_detail'].includes(e.keys.classname)) world.solids.push(...solids);
     else list.push({ keys: e.keys, solids });
   }
@@ -28,8 +30,9 @@ export function build(sources, textures) {
     entities.push(keys);
     if (!e.solids.length) continue;
     if (e !== world) keys.model = `*${models.length}`;
-    const m = { ...bounds(e.solids.flatMap((s) => [s.mins, s.maxs])), firstbrush: brushes.length / BRUSH_INTS, numbrushes: e.solids.length, firstface: faceInts.length / FACE_INTS, numfaces: 0 };
+    const m = { ...bounds(e.solids.flatMap((s) => [s.mins, s.maxs])), firstbrush: brushes.length / BRUSH_INTS, numbrushes: e.solids.filter((s) => !s.ghost).length, firstface: faceInts.length / FACE_INTS, numfaces: 0 };
     for (const s of e.solids) {
+      if (s.ghost) continue; // drawn only
       const all = [...s.sides, ...bevels(s)];
       brushes.push(planes.length / 4, all.length, s.sides.length, s.contents);
       brushBounds.push(...s.mins, ...s.maxs);
@@ -40,11 +43,11 @@ export function build(sources, textures) {
       if (ti < 0) { if (!textures[f.tex]) throw new Error(`texture inconnue : ${f.tex} (à ajouter dans maps/textures.json)`); ti = names.push(f.tex) - 1; }
       // lightmap grid aligned on the world, so neighbouring faces share their samples
       const k = f.n.map(Math.abs), ax = k.indexOf(Math.max(...k)), [ua, va] = [[1, 2], [0, 2], [0, 1]][ax];
-      const { mins, maxs } = bounds(f.w);
-      const u0 = Math.floor(mins[ua] / LUXEL + 1e-3), v0 = Math.floor(mins[va] / LUXEL + 1e-3);
-      const w = Math.ceil(maxs[ua] / LUXEL - 1e-3) - u0 + 1, h = Math.ceil(maxs[va] / LUXEL - 1e-3) - v0 + 1;
+      const { mins, maxs } = bounds(f.w), luxel = textures[f.tex].luxel || LUXEL;
+      const u0 = Math.floor(mins[ua] / luxel + 1e-3), v0 = Math.floor(mins[va] / luxel + 1e-3);
+      const w = Math.ceil(maxs[ua] / luxel - 1e-3) - u0 + 1, h = Math.ceil(maxs[va] / luxel - 1e-3) - v0 + 1;
       const U = [0, 0, 0, -u0], V = [0, 0, 0, -v0];
-      U[ua] = V[va] = 1 / LUXEL;
+      U[ua] = V[va] = 1 / luxel;
       faceInts.push(verts.length / 3, f.w.length, ti, f.tex.toLowerCase() === 'sky' ? -1 : 0, w, h);
       faceFloats.push(...f.n, ...f.s, ...f.t, ...U, ...V);
       verts.push(...f.w.flat());
@@ -63,18 +66,24 @@ export function build(sources, textures) {
   return map;
 }
 
-export function readSources(dir = path.join(ROOT, 'maps', 'src')) {
-  return fs.readdirSync(dir).filter((f) => f.endsWith('.map')).sort().map((f) => ({ file: f, text: fs.readFileSync(path.join(dir, f), 'utf8') }));
+// The zones of one map, or all of them.
+export function readSources(id = null, dir = path.join(ROOT, 'maps', 'src')) {
+  const files = id ? MAPS[id].zones.map((z) => `${z}.map`) : fs.readdirSync(dir).filter((f) => f.endsWith('.map'));
+  return files.sort().map((f) => ({ file: f, text: fs.readFileSync(path.join(dir, f), 'utf8') }));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const t0 = Date.now(), s = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
   const textures = JSON.parse(fs.readFileSync(path.join(ROOT, 'maps', 'textures.json'), 'utf8'));
-  const map = build(readSources(), textures);
-  console.log(`${map.brushes.length / BRUSH_INTS} brosses, ${map.faceInts.length / FACE_INTS} faces, ${map.lighting.length / 3} luxels (${s()})`);
-  await bake(map, textures, { bounces: process.argv.includes('--fast') ? 0 : 1 });
-  const { entities, textures: tex, models, ...arrays } = map;
-  const out = packMap({ entities, textures: tex, models }, arrays);
-  fs.writeFileSync(path.join(ROOT, 'maps', 'de_supelec.dsm'), out);
-  console.log(`maps/de_supelec.dsm : ${(out.length / 1e6).toFixed(1)} Mo (${s()})`);
+  const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+  for (const [id, def] of Object.entries(MAPS)) {
+    if (only.length && !only.includes(id)) continue;
+    const map = build(readSources(id), textures, def);
+    console.log(`${id} : ${map.brushes.length / BRUSH_INTS} brosses, ${map.faceInts.length / FACE_INTS} faces, ${map.lighting.length / 3} luxels (${s()})`);
+    await bake(map, textures, { bounces: process.argv.includes('--fast') ? 0 : 1 });
+    const { entities, textures: tex, models, ...arrays } = map;
+    const out = packMap({ entities, textures: tex, models }, arrays);
+    fs.writeFileSync(path.join(ROOT, 'maps', `${def.file}.dsm`), out);
+    console.log(`maps/${def.file}.dsm : ${(out.length / 1e6).toFixed(1)} Mo (${s()})`);
+  }
 }

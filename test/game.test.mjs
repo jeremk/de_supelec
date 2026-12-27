@@ -127,6 +127,16 @@ test('round flow: warmup -> commencing -> freeze -> live, bomb handed to a terro
   assert.equal(a.money, RULES.startMoney);
 });
 
+test('stroll: with a player in each team, no round starts and everyone stays free to move', () => {
+  const room = new Room('TEST9', map, { mapId: 'campus', stroll: true });
+  const a = room.addPlayer(fakeWs(), 'A'), b = room.addPlayer(fakeWs(), 'B');
+  room.setTeam(a, 'T'); room.setTeam(b, 'CT');
+  steps(room, Math.ceil(12000 / TICK_MS));
+  assert.equal(room.phase, 'warmup');
+  assert.ok(a.alive && b.alive);
+  assert.equal(room.welcome(a).map, 'campus');
+});
+
 test('freeze time blocks movement, live allows it', () => {
   const room = new Room('TEST2', map);
   const a = room.addPlayer(fakeWs(), 'A');

@@ -2,6 +2,7 @@
 
 import * as THREE from '/vendor/three.module.js';
 import { parseMap } from '/shared/mapdata.js';
+import { MAPS, DEFAULT_MAP } from '/shared/maps.js';
 import { World } from '/shared/collision.js';
 import {
   TICK_DT, TICK_MS, INTERP_MS, BTN, TEAM, WEAPONS, WEAPON_IDS, RULES, AWP_ZOOM, FOV_DEFAULT, PLAYER_MINS, VIEW_DUCK,
@@ -73,7 +74,7 @@ $('game').append(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0.55, 0.65, 0.78);
-const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 2, 16000);
+const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 2, 24000);
 scene.add(new THREE.HemisphereLight(0xfff4e0, 0x3a3428, 1.1));
 const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
 sun.position.set(0.5, 1, 0.3);
@@ -149,7 +150,7 @@ const effects = new Effects(scene);
 // ------------------------------------------------------------------ state
 
 const S = {
-  map: null, world: null, worldRenderer: null, mapReady: false,
+  mapId: null, stroll: false, map: null, world: null, worldRenderer: null, mapReady: false,
   ws: null, connected: false, myId: 0, seed: 0, code: '', name: '',
   team: SPEC, alive: false, everSpawned: false,
   pred: null, prevOrigin: null, prevViewOfs: 28, prevPunch: [0, 0, 0], corr: [0, 0, 0],
@@ -167,53 +168,68 @@ const S = {
 
 // ------------------------------------------------------------------ map loading
 
-async function loadMap() {
-  const ls = $('loadState');
-  try {
-    const res = await fetch('/maps/de_supelec.dsm');
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const total = Number(res.headers.get('content-length')) || 0;
-    let buf;
-    if (res.body && total && !res.headers.get('content-encoding')) {
-      const reader = res.body.getReader();
-      const chunks = [];
-      let got = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        got += value.length;
-        ls.textContent = `Chargement de la map… ${Math.round((got / total) * 100)} %`;
-      }
-      buf = new Uint8Array(got);
-      let o = 0;
-      for (const c of chunks) { buf.set(c, o); o += c.length; }
-    } else {
-      ls.textContent = 'Chargement de la map…';
-      buf = new Uint8Array(await res.arrayBuffer());
+let assetsAsked = false;
+
+// Loads a map in place of the current one, unless it is already there. Tells its progress to show(text).
+async function loadMap(id, show) {
+  if (S.mapReady && S.mapId === id) return;
+  S.mapReady = false;
+  const res = await fetch(`/maps/${MAPS[id].file}.dsm`);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const total = Number(res.headers.get('content-length')) || 0;
+  let buf;
+  if (res.body && total && !res.headers.get('content-encoding')) {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+      show(`Carte… ${Math.round((got / total) * 100)} %`);
     }
-    loadAssets().then(() => { S.rebuildBodies = true; S.rebuildItems = true; }).catch((e) => console.warn('character/weapon models unavailable, using fallback', e));
-    S.map = parseMap(buf);
-    S.world = new World(S.map);
-    S.glass = glassPanes(S.world);
-    await new Promise((r) => setTimeout(r, 0));
-    S.worldRenderer = new WorldRenderer(S.map, S.world, renderer, (msg) => { ls.textContent = msg; });
-    scene.add(S.worldRenderer.group);
-    S.mapReady = true;
-    ls.textContent = 'Map prête.';
-    $('createBtn').disabled = false;
-    $('joinBtn').disabled = false;
-    // initial camera: overview of the CT spawn
-    const sp = S.world.spawns[CT][0] || { origin: [0, 0, 300], yaw: 0 };
-    S.freeCam = { origin: [sp.origin[0], sp.origin[1], sp.origin[2] + 40], pitch: 10, yaw: sp.yaw };
-    S.yaw = sp.yaw;
-  } catch (e) {
-    console.error(e);
-    ls.textContent = 'Erreur de chargement de la map : ' + e.message;
+    buf = new Uint8Array(got);
+    let o = 0;
+    for (const c of chunks) { buf.set(c, o); o += c.length; }
+  } else {
+    show('Carte…');
+    buf = new Uint8Array(await res.arrayBuffer());
   }
+  if (!assetsAsked) loadAssets().then(() => { S.rebuildBodies = true; S.rebuildItems = true; }).catch((e) => console.warn('character/weapon models unavailable, using fallback', e));
+  assetsAsked = true;
+  if (S.worldRenderer) { scene.remove(S.worldRenderer.group); S.worldRenderer.dispose(); S.worldRenderer = null; }
+  S.broken.clear();
+  S.map = parseMap(buf);
+  S.world = new World(S.map);
+  S.glass = glassPanes(S.world);
+  await new Promise((r) => setTimeout(r, 0));
+  const wr = new WorldRenderer(S.map, S.world, renderer);
+  await wr.load((k) => show(`Textures… ${Math.round(k * 100)} %`));
+  S.worldRenderer = wr;
+  scene.add(S.worldRenderer.group);
+  S.mapReady = true;
+  S.mapId = id;
+  // initial camera: overview of the CT spawn
+  const sp = S.world.spawns[CT][0] || { origin: [0, 0, 300], yaw: 0 };
+  S.freeCam = { origin: [sp.origin[0], sp.origin[1], sp.origin[2] + 40], pitch: 10, yaw: sp.yaw };
+  S.yaw = sp.yaw;
+}
+
+// Map of an existing room; null when there is no such room.
+async function mapOfRoom(code) {
+  const res = await fetch('/room?code=' + encodeURIComponent(code), { cache: 'no-store' });
+  const { map } = await res.json();
+  return map && Object.hasOwn(MAPS, map) ? map : null;
 }
 
 // ------------------------------------------------------------------ lobby
+
+for (const [id, m] of Object.entries(MAPS)) $('mapInput').add(new Option(m.name, id));
+const aboutMap = () => { $('mapAbout').textContent = MAPS[$('mapInput').value].about + '.'; };
+$('mapInput').value = DEFAULT_MAP;
+$('mapInput').addEventListener('change', aboutMap);
+aboutMap();
 
 const urlCode = (params.get('r') || location.hash.replace('#', '') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 let savedName = '';
@@ -232,20 +248,38 @@ function inviteUrl() {
   return `${location.origin}/?r=${S.code}`;
 }
 
-function connect(mode) {
-  if (!S.mapReady) return;
+function lobbyBusy(busy) {
+  for (const id of ['createBtn', 'joinBtn', 'mapInput']) $(id).disabled = busy;
+}
+
+async function connect(mode) {
+  if ($('createBtn').disabled) return; // already on its way
   audio.init();
   const name = $('nameInput').value.trim().slice(0, 20) || 'Joueur';
   try { localStorage.setItem('desupelec.name', name); } catch { /* ignore */ }
   const code = $('codeInput').value.trim().toUpperCase();
   if (mode === 'join' && !code) { lobbyMsg('Entrez un code de partie.'); return; }
   lobbyMsg('Connexion…');
-  $('createBtn').disabled = $('joinBtn').disabled = true;
+  lobbyBusy(true);
+  // The map is only loaded now that it is known: the chosen one, or the one of the room.
+  const button = $(mode + 'Btn'), label = button.textContent;
+  try {
+    const id = mode === 'join' ? await mapOfRoom(code) : $('mapInput').value;
+    if (!id) { lobbyMsg('Partie introuvable. Vérifiez le code.'); lobbyBusy(false); return; }
+    await loadMap(id, (text) => { button.textContent = text; });
+  } catch (e) {
+    console.error(e);
+    lobbyMsg('Erreur de chargement de la carte : ' + e.message);
+    lobbyBusy(false);
+    return;
+  } finally {
+    button.textContent = label;
+  }
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   S.ws = ws;
   ws.onopen = () => {
-    ws.send(JSON.stringify(mode === 'create' ? { t: 'create', name } : { t: 'join', code, name }));
+    ws.send(JSON.stringify(mode === 'create' ? { t: 'create', name, map: S.mapId } : { t: 'join', code, name }));
   };
   ws.onmessage = (e) => {
     let m;
@@ -255,7 +289,7 @@ function connect(mode) {
   ws.onclose = () => {
     const wasConnected = S.connected;
     S.connected = false;
-    $('createBtn').disabled = $('joinBtn').disabled = false;
+    lobbyBusy(false);
     if (wasConnected) {
       unlockPointer();
       showScreen('lobby');
@@ -872,6 +906,7 @@ function onWelcome(m) {
   S.seed = m.seed;
   S.code = m.code;
   S.name = m.name;
+  S.stroll = !!m.stroll;
   S.clockOffset = m.tm - performance.now();
   history.replaceState(null, '', '/?r=' + encodeURIComponent(m.code));
   lobbyMsg('Partie ' + m.code);
@@ -1560,7 +1595,7 @@ function updateHud(now) {
   if (!g) return;
   const sn = serverNow();
   let timer = '0:00', urgent = false;
-  if (g.ph === 'warmup') timer = 'ÉCHAUF.';
+  if (g.ph === 'warmup') timer = S.stroll ? 'BALADE' : 'ÉCHAUF.';
   else if (g.ph === 'freeze' || g.ph === 'live' || g.ph === 'over' || g.ph === 'matchover') {
     const rem = (g.pe - sn) / 1000;
     if (g.b.s === 'planted' && g.ph === 'live') { timer = 'BOMBE'; urgent = true; }
@@ -1568,7 +1603,7 @@ function updateHud(now) {
     if (g.ph === 'live' && rem < 15 && g.b.s !== 'planted') urgent = true;
   }
   hud.setTimer(timer, urgent);
-  hud.setScore(g.sc[0], g.sc[1], g.ph === 'warmup' ? 'Échauffement' : 'Manche ' + g.rn);
+  hud.setScore(g.sc[0], g.sc[1], g.ph === 'warmup' ? (S.stroll ? 'Balade' : 'Échauffement') : 'Manche ' + g.rn);
   hud.setVitals(S.alive ? S.priv.hp : 0, S.alive ? S.priv.ar : 0, S.priv.hm);
   hud.setMoney(S.priv.mn);
   hud.net(`${Math.round(S.rtt)} ms · ${S.fps} fps`);
@@ -1725,5 +1760,3 @@ requestAnimationFrame(frame);
 
 // Debug hook for testing (state is client-side only; the server stays authoritative).
 if (params.get('debug') === '1') window.__S = S;
-
-loadMap();

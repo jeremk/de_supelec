@@ -3,7 +3,8 @@
 
 import * as THREE from '/vendor/three.module.js';
 import { FACE_INTS, FACE_FLOATS } from '/shared/mapdata.js';
-import { generateTexture, isSky, baseTextureName, drawSupelecLogo, drawMural, drawPizza, LOGO_ASPECT } from './textures.js';
+import { generateTexture, isTransparentName, isLightName, isSky, baseTextureName, drawSupelecLogo, drawMural, drawPizza, LOGO_ASPECT } from './textures.js';
+import { buildTrees } from './trees.js';
 import { PHOTO, photoMaterial, FLOOR_Z, STOREY } from './materials.js';
 
 // Quake (x fwd, y left, z up) -> three (x, y up, z = -y)
@@ -183,7 +184,7 @@ function buildLightmapAtlas(map) {
 }
 
 export class WorldRenderer {
-  constructor(map, world, renderer, onProgress = () => {}) {
+  constructor(map, world, renderer) {
     this.map = map;
     this.world = world;
     this.group = new THREE.Group();
@@ -197,9 +198,24 @@ export class WorldRenderer {
     this.skyUniforms = { camPos: { value: new THREE.Vector3() }, skyMap: { value: skyTex }, skyRotate: { value: 0.18 }, skyIntensity: { value: 1.15 } };
     this.textures = new Map();
     this.maxAniso = renderer.capabilities.getMaxAnisotropy();
-    onProgress('Calcul des lightmaps…');
     this.atlas = buildLightmapAtlas(map);
-    onProgress('Génération des textures…');
+  }
+
+  // Drawing the textures takes seconds on a phone: pause regularly so the page shows its progress and does not freeze.
+  async load(onProgress) {
+    const used = [...new Set(Array.from({ length: this.map.faceInts.length / FACE_INTS }, (_, f) => this.map.faceInts[f * FACE_INTS + 2]))]
+      .filter((mi) => !isSky(this.map.textures[mi].name));
+    let shown = -Infinity;
+    for (const [i, mi] of used.entries()) {
+      if (performance.now() - shown > 100) {
+        onProgress(i / used.length);
+        await new Promise((r) => setTimeout(r, 0));
+        shown = performance.now();
+      }
+      this.texture(mi);
+    }
+    onProgress(1);
+    await new Promise((r) => setTimeout(r, 0));
     this.build();
   }
 
@@ -208,18 +224,18 @@ export class WorldRenderer {
     if (t) return t;
     const mt = this.map.textures[mi];
     const photo = PHOTO[baseTextureName(mt.name)];
-    const canvasInfo = generateTexture(mt.name, mt.width, mt.height);
-    const tex = new THREE.CanvasTexture(canvasInfo.canvas);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(8, this.maxAniso);
-    tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.generateMipmaps = true;
-    t = { tex, transparent: canvasInfo.transparent, light: canvasInfo.light, name: mt.name, width: mt.width, height: mt.height, photo };
+    t = { transparent: isTransparentName(mt.name), light: isLightName(mt.name), name: mt.name, width: mt.width, height: mt.height, photo };
     if (photo) {
       const pm = photoMaterial(photo.id, Math.min(8, this.maxAniso));
       t.tex = pm.color; t.normal = pm.normal; t.rough = pm.rough;
+    } else {
+      const tex = t.tex = new THREE.CanvasTexture(generateTexture(mt.name, mt.width, mt.height));
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(8, this.maxAniso);
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = true;
     }
     this.textures.set(mi, t);
     return t;
@@ -352,10 +368,13 @@ export class WorldRenderer {
       this.group.add(obj);
     }
     this.addCeilingLights();
-    this.addWallLogos();
-    this.addMural();
-    this.addPizzaOven();
-    this.addCourtLines();
+    if (this.map.textures.some((t) => t.name === 'pizzeria')) { // the school is part of this map
+      this.addWallLogos();
+      this.addMural();
+      this.addPizzaOven();
+      this.addCourtLines();
+    }
+    this.group.add(buildTrees(this.map.entities));
   }
 
   // The map lights its corridors with point lights but has no visible fixtures: hang a fluorescent
@@ -501,6 +520,7 @@ export class WorldRenderer {
   }
 
   runOven(seconds) {
+    if (!this.oven) return;
     const { mesh, pizzas, looks } = this.oven, run = seconds * OVEN.speed, length = pizzas.length * OVEN.gap;
     mesh.offset.x = -(run / 4) % 1;
     pizzas.forEach((p, i) => {
@@ -510,6 +530,16 @@ export class WorldRenderer {
       p.material = looks[d > 0 ? 1 : 0];
       q2t([OVEN.x + d, OVEN.y, OVEN.z + 1], p.position);
     });
+  }
+
+  dispose() {
+    const seen = new Set([this.atlas.tex]);
+    this.group.traverse((o) => {
+      o.geometry?.dispose();
+      for (const m of [o.material].flat()) if (m) { if (m.map) seen.add(m.map); m.dispose(); }
+    });
+    for (const t of this.textures.values()) if (!t.photo) seen.add(t.tex); // photo materials stay cached for the next map
+    for (const t of seen) t.dispose();
   }
 
   setBroken(index, broken) {

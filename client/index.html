@@ -96,16 +96,16 @@
       <h1>de_<span>supelec</span></h1>
       <p class="tag">Counter-Strike-like multijoueur · dans le navigateur</p>
       <label>Pseudo <input id="nameInput" maxlength="20" autocomplete="off" spellcheck="false"></label>
+      <label>Carte <select id="mapInput"></select><span id="mapAbout"></span></label>
       <div class="row">
-        <button id="createBtn" class="primary" disabled>Créer une partie</button>
+        <button id="createBtn" class="primary">Créer une partie</button>
       </div>
       <div class="or">ou rejoindre avec un code</div>
       <div class="row">
         <input id="codeInput" maxlength="8" placeholder="CODE" autocomplete="off" spellcheck="false">
-        <button id="joinBtn" disabled>Rejoindre</button>
+        <button id="joinBtn">Rejoindre</button>
       </div>
       <div id="lobbyMsg"></div>
-      <div id="loadState">Chargement de la map…</div>
       <details class="help">
         <summary>Commandes</summary>
         <ul class="touch-only">

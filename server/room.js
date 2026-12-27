@@ -21,8 +21,10 @@ function sanitizeName(raw) {
 }
 
 export class Room {
-  constructor(code, map, { onEmpty } = {}) {
+  constructor(code, map, { onEmpty, mapId = 'ecole', stroll = false } = {}) {
     this.code = code;
+    this.mapId = mapId;
+    this.stroll = stroll; // no rounds: the warmup never ends
     this.world = new World(map);
     this.players = new Map();
     this.nextId = 1;
@@ -189,6 +191,7 @@ export class Room {
   // ---------------------------------------------------------------- rounds
 
   checkTeamsForWarmup() {
+    if (this.stroll) return;
     const hasBoth = this.teamCount(T) > 0 && this.teamCount(CT) > 0;
     if (this.phase === PHASE.WARMUP) {
       if (hasBoth && !this.commencing) {
@@ -944,7 +947,7 @@ export class Room {
   welcome(p) {
     return {
       t: 'welcome', id: p.id, code: this.code, seed: p.seed, tm: this.time, tk: this.tick,
-      name: p.name,
+      name: p.name, map: this.mapId, stroll: this.stroll ? 1 : 0,
     };
   }
 }

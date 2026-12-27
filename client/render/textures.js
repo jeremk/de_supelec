@@ -17,33 +17,6 @@ function rng(seed) {
   };
 }
 
-// Tileable value noise on a period x period lattice.
-function makeNoise(seed, period) {
-  const r = rng(seed);
-  const g = new Float32Array(period * period);
-  for (let i = 0; i < g.length; i++) g[i] = r();
-  const sm = (t) => t * t * (3 - 2 * t);
-  return (x, y) => {
-    const xi = Math.floor(x), yi = Math.floor(y);
-    const xf = sm(x - xi), yf = sm(y - yi);
-    const x0 = ((xi % period) + period) % period, y0 = ((yi % period) + period) % period;
-    const x1 = (x0 + 1) % period, y1 = (y0 + 1) % period;
-    const a = g[y0 * period + x0], b = g[y0 * period + x1], c = g[y1 * period + x0], d = g[y1 * period + x1];
-    return a + (b - a) * xf + (c - a) * yf + (a - b - c + d) * xf * yf;
-  };
-}
-
-function fbm(noise, x, y, oct, period) {
-  let v = 0, amp = 0.5, f = 1, norm = 0;
-  for (let i = 0; i < oct; i++) {
-    v += noise(x * f, y * f) * amp;
-    norm += amp;
-    amp *= 0.5;
-    f *= 2;
-  }
-  return v / norm;
-}
-
 function hex(c) {
   return [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
 }
@@ -60,27 +33,47 @@ function canvas(w, h) {
   return c;
 }
 
+// Adds tileable value noise, times amp, to a w x h image. The noise is random values on a period x period lattice;
+// fx and fy give the lattice position of a column and of a row. This is most of the loading time on a phone.
+function addNoise(out, w, h, seed, period, fx, fy, amp) {
+  const g = Float32Array.from({ length: period * period }, rng(seed));
+  const sm = (t) => t * t * (3 - 2 * t);
+  const x0 = new Int32Array(w), x1 = new Int32Array(w), xf = new Float64Array(w);
+  for (let x = 0; x < w; x++) {
+    const u = fx(x), i = Math.floor(u);
+    x0[x] = i % period; x1[x] = (x0[x] + 1) % period; xf[x] = sm(u - i);
+  }
+  for (let y = 0, i = 0; y < h; y++) {
+    const v = fy(y), j = Math.floor(v), yf = sm(v - j);
+    const r0 = (j % period) * period, r1 = ((j % period + 1) % period) * period;
+    for (let x = 0; x < w; x++, i++) {
+      const a = g[r0 + x0[x]], b = g[r0 + x1[x]], c = g[r1 + x0[x]], d = g[r1 + x1[x]], s = xf[x];
+      out[i] += (a + (b - a) * s + (c - a) * yf + (a - b - c + d) * s * yf) * amp;
+    }
+  }
+}
+
 // Fill with base color modulated by tileable noise.
 function noiseFill(ctx, w, h, base, amount, seed, scale = 8, oct = 4, base2 = null) {
-  const img = ctx.getImageData(0, 0, w, h);
+  const img = ctx.createImageData(w, h);
   const d = img.data;
   const period = scale * 2 ** (oct - 1);
-  const n = makeNoise(seed, period);
-  const fine = makeNoise(seed ^ 0x5bd1e995, 64);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const u = (x / w) * scale, v = (y / h) * scale;
-      let k = fbm(n, u, v, oct, period);
-      const grain = fine((x / w) * 64, (y / h) * 64);
-      const t = k;
-      k = 1 + (k - 0.5) * amount + (grain - 0.5) * amount * 0.35;
-      const c = base2 ? [base[0] + (base2[0] - base[0]) * t, base[1] + (base2[1] - base[1]) * t, base[2] + (base2[2] - base[2]) * t] : base;
-      const i = (y * w + x) * 4;
-      d[i] = Math.max(0, Math.min(255, c[0] * k));
-      d[i + 1] = Math.max(0, Math.min(255, c[1] * k));
-      d[i + 2] = Math.max(0, Math.min(255, c[2] * k));
-      d[i + 3] = 255;
-    }
+  const big = new Float64Array(w * h), fine = new Float64Array(w * h);
+  let norm = 0;
+  for (let o = 0; o < oct; o++) {
+    const f = 2 ** o, amp = 0.5 ** (o + 1);
+    addNoise(big, w, h, seed, period, (x) => (x / w) * scale * f, (y) => (y / h) * scale * f, amp);
+    norm += amp;
+  }
+  addNoise(fine, w, h, seed ^ 0x5bd1e995, 64, (x) => (x / w) * 64, (y) => (y / h) * 64, 1);
+  const [r, g, b] = base, [dr, dg, db] = base2 ? [base2[0] - r, base2[1] - g, base2[2] - b] : [0, 0, 0];
+  for (let p = 0, i = 0; p < big.length; p++, i += 4) {
+    const t = big[p] / norm;
+    const k = 1 + (t - 0.5) * amount + (fine[p] - 0.5) * amount * 0.35;
+    d[i] = (r + dr * t) * k; // clamped by the array
+    d[i + 1] = (g + dg * t) * k;
+    d[i + 2] = (b + db * t) * k;
+    d[i + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
 }
@@ -791,6 +784,148 @@ G.vending = (ctx, w, h, seed, kind) => {
 
 // ------------------------------------------------------------------ name -> generator
 
+// ---- outdoors ----
+
+// Two storeys' worth of the school's front: a strip of dark windows under a band of white concrete.
+G.facade = (ctx, w, h, seed) => {
+  noiseFill(ctx, w, h, hex('#e9e5da'), 0.07, seed, 4, 4);
+  const y = h * 0.44, r = rng(seed);
+  const g = ctx.createLinearGradient(0, 0, 0, y);
+  g.addColorStop(0, '#12161a'); g.addColorStop(0.25, '#20272d'); g.addColorStop(1, '#3a464e');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, w, y);
+  for (let i = 0; i < 4; i++) { // each pane has its own reflection, some have a blind
+    const x = (i * w) / 4;
+    ctx.fillStyle = `rgba(150,175,190,${0.05 + r() * 0.16})`;
+    ctx.fillRect(x, y * (0.3 + r() * 0.3), w / 4, y);
+    if (i === 2) { ctx.fillStyle = 'rgba(205,200,186,0.5)'; ctx.fillRect(x, 0, w / 4, y * 0.42); }
+    ctx.fillStyle = '#2a2c2c'; ctx.fillRect(x - w * 0.008, 0, w * 0.016, y);
+  }
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, w, h * 0.025);
+  ctx.fillStyle = '#8f8c84'; ctx.fillRect(0, y - h * 0.012, w, h * 0.018); // sill
+  for (let i = 0; i <= 2; i++) { ctx.fillStyle = 'rgba(70,66,58,0.35)'; ctx.fillRect((i * w) / 2 - 1, y, 2, h - y); }
+  for (let i = 0; i < 26; i++) { // rain marks
+    const l = (0.1 + r() * 0.4) * (h - y);
+    const m = ctx.createLinearGradient(0, y, 0, y + l);
+    m.addColorStop(0, 'rgba(90,84,72,0.2)'); m.addColorStop(1, 'rgba(90,84,72,0)');
+    ctx.fillStyle = m; ctx.fillRect(r() * w, y, 1 + r() * 5, l);
+  }
+};
+
+// Halls of residence I: rows of windows between two white bands, one storey per tile.
+G.barWindows = (ctx, w, h, seed, end = false) => {
+  noiseFill(ctx, w, h, hex('#ece8dd'), 0.06, seed, 4, 4);
+  const pane = (x, y, pw, ph) => {
+    const g = ctx.createLinearGradient(0, y, 0, y + ph);
+    g.addColorStop(0, '#1b2126'); g.addColorStop(1, '#4b5962');
+    ctx.fillStyle = '#f3f1ea'; ctx.fillRect(x - w * 0.012, y - h * 0.02, pw + w * 0.024, ph + h * 0.04);
+    ctx.fillStyle = g; ctx.fillRect(x, y, pw, ph);
+  };
+  const y = h * 0.24, ph = h * 0.4;
+  if (end) { pane(w * 0.47, y, w * 0.06, ph * 0.9); return; }
+  ctx.fillStyle = '#8e8b82'; ctx.fillRect(0, y, w, ph); // panels between the windows
+  for (const [x, l] of [[0.05, 0.27], [0.36, 0.1], [0.54, 0.27], [0.85, 0.1]]) pane(w * x, y, w * l, ph);
+  ctx.fillStyle = 'rgba(225,220,205,0.75)'; ctx.fillRect(w * 0.05, y, w * 0.135, ph);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(0, y - h * 0.02, w, h * 0.02);
+  ctx.fillStyle = 'rgba(60,56,48,0.3)'; ctx.fillRect(0, h - 2, w, 2);
+};
+
+// Halls of residence II: tall dark recess, one storey per tile, n windows side by side.
+G.recess = (ctx, w, h, seed, n) => {
+  noiseFill(ctx, w, h, hex('#343a45'), 0.1, seed, 4, 3);
+  const y = h * 0.16, ph = h * 0.56, pw = w / n;
+  for (let i = 0; i < n; i++) {
+    const g = ctx.createLinearGradient(0, y, 0, y + ph);
+    g.addColorStop(0, '#15191e'); g.addColorStop(1, '#53636e');
+    ctx.fillStyle = g; ctx.fillRect(i * pw, y, pw, ph);
+    if (i % 2) { ctx.fillStyle = 'rgba(214,208,192,0.55)'; ctx.fillRect(i * pw, y, pw, ph * 0.35); }
+    ctx.strokeStyle = '#1d2128'; ctx.lineWidth = w * 0.025; ctx.strokeRect(i * pw, y, pw, ph);
+  }
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(0, y + ph, w, h * 0.02);
+};
+G.sideWindow = (ctx, w, h, seed) => {
+  noiseFill(ctx, w, h, hex('#ece9e0'), 0.06, seed, 4, 3);
+  const g = ctx.createLinearGradient(0, h * 0.16, 0, h * 0.72);
+  g.addColorStop(0, '#15191e'); g.addColorStop(1, '#53636e');
+  ctx.fillStyle = '#343a45'; ctx.fillRect(w * 0.12, 0, w * 0.76, h);
+  ctx.fillStyle = g; ctx.fillRect(w * 0.16, h * 0.16, w * 0.68, h * 0.56);
+};
+
+G.paving = (ctx, w, h, seed) => {
+  noiseFill(ctx, w, h, hex('#b07a68'), 0.16, seed, 4, 4);
+  bricks(ctx, w, h, 8, 16, 'rgba(92,66,56,0.5)', seed);
+};
+G.ground = (ctx, w, h, seed, base, grit = 1) => {
+  noiseFill(ctx, w, h, base, 0.3, seed, 4, 5);
+  const r = rng(seed);
+  for (let i = 0; i < 2600 * grit; i++) { const k = r(); ctx.fillStyle = k > 0.5 ? `rgba(255,250,235,${r() * 0.16})` : `rgba(0,0,0,${r() * 0.2})`; ctx.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r() * 2); }
+};
+// Sports courts lying on their long side; m: pixels per metre.
+G.court = (ctx, w, h, seed, kind) => {
+  noiseFill(ctx, w, h, hex('#a5453a'), 0.1, seed, 8, 4);
+  const T = kind === 'tennis', m = T ? w / 23.77 : w / 28, W = '#ece6da';
+  ctx.strokeStyle = W; ctx.lineWidth = Math.max(2, m * 0.07);
+  const l = (...p) => { ctx.beginPath(); p.forEach(([x, y], i) => (i ? ctx.lineTo(x * m, y * m) : ctx.moveTo(x * m, y * m))); ctx.stroke(); };
+  const L = w / m, H = h / m;
+  ctx.strokeRect(1, 1, w - 2, h - 2);
+  if (T) {
+    l([0, 1.37], [L, 1.37]); l([0, H - 1.37], [L, H - 1.37]);
+    for (const x of [L / 2 - 6.4, L / 2 + 6.4]) l([x, 1.37], [x, H - 1.37]);
+    l([L / 2 - 6.4, H / 2], [L / 2 + 6.4, H / 2]);
+    l([0, H / 2], [0.25, H / 2]); l([L, H / 2], [L - 0.25, H / 2]);
+    return;
+  }
+  const c = (x, y, r, a, b) => { ctx.beginPath(); ctx.arc(x * m, y * m, r * m, a, b); ctx.stroke(); };
+  l([L / 2, 0], [L / 2, H]); c(L / 2, H / 2, 1.8, 0, Math.PI * 2);
+  for (const s of [0, 1]) {
+    const X = (x) => (s ? L - x : x), a = s ? Math.PI / 2 : -Math.PI / 2;
+    l([X(0), H / 2 - 2.45], [X(5.8), H / 2 - 2.45], [X(5.8), H / 2 + 2.45], [X(0), H / 2 + 2.45]);
+    c(X(5.8), H / 2, 1.8, a, a + Math.PI); c(X(1.6), H / 2, 6.25, a, a + Math.PI);
+    l([X(0), H / 2 - 6.25], [X(1.6), H / 2 - 6.25]); l([X(0), H / 2 + 6.25], [X(1.6), H / 2 + 6.25]);
+  }
+};
+G.leaves = (ctx, w, h, seed, base) => {
+  const r = rng(seed);
+  ctx.fillStyle = css(shade(base, 0.4)); ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 5200; i++) {
+    const k = 0.45 + (i / 5200) * 0.6 + r() * 0.2, x = r() * w, y = r() * h, a = r() * Math.PI, s = w / 90 * (0.7 + r() * 0.7);
+    ctx.fillStyle = css(shade(base, k));
+    for (const dx of [0, x < s * 2 ? w : -w]) { ctx.beginPath(); ctx.ellipse(x + dx, y, s, s * 0.5, a, 0, Math.PI * 2); ctx.fill(); }
+  }
+};
+// Edge of the woods against the sky: rounded crowns of uneven height, darker at the foot.
+G.treeline = (ctx, w, h, seed) => {
+  const r = rng(seed);
+  for (let row = 0; row < 3; row++) for (let i = 0; i < 26; i++) {
+    const x = ((i + r() * 0.8) / 26) * w, R = w * (0.022 + r() * 0.022), top = h * (0.06 + row * 0.17 + r() * 0.26);
+    const base = [70 + r() * 22, 92 + r() * 22, 40 + r() * 14];
+    for (let y = top; y < h; y += R * 0.35) for (let k = 0; k < 7; k++) {
+      const s = R * Math.min(1, 0.35 + (y - top) / (R * 2.4)), a = r() * Math.PI * 2, d = Math.sqrt(r()) * s, light = (1.05 - 0.75 * (y / h)) * (0.7 + r() * 0.5) * (0.75 + row * 0.12);
+      ctx.fillStyle = css(shade(base, light));
+      const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d * 0.7, q = R * (0.1 + r() * 0.12);
+      for (const dx of [0, w, -w]) if (px + dx > -q && px + dx < w + q) { ctx.beginPath(); ctx.arc(px + dx, py, q, 0, Math.PI * 2); ctx.fill(); }
+    }
+  }
+  ctx.fillStyle = '#1c2614'; ctx.fillRect(0, h * 0.8, w, h * 0.2);
+};
+G.bark = (ctx, w, h, seed) => {
+  noiseFill(ctx, w, h, hex('#6d5d4b'), 0.4, seed, 4, 4);
+  const r = rng(seed);
+  for (let i = 0; i < 60; i++) line(ctx, r() * w, r() * h, r() * w * 0.06 + (i / 60) * w, r() * h, 'rgba(30,22,14,0.35)', 1 + r() * 2);
+};
+G.wheel = (ctx, w, h) => {
+  ctx.fillStyle = '#141414'; ctx.fillRect(0, 0, w, h);
+};
+G.siteLetter = (ctx, w, h, seed, letter) => {
+  G.ground(ctx, w, h, seed, hex('#c9a227'), 0.6);
+  frame(ctx, w, h, w * 0.05, '#2a2722');
+  text(ctx, letter, w / 2, h * 0.53, h * 0.74, '#2a2722');
+};
+// Large letters of the school's name on the canopy.
+G.schoolName = (ctx, w, h, seed) => {
+  noiseFill(ctx, w, h, hex('#e9e5da'), 0.06, seed, 4, 3);
+  text(ctx, 'SUPÉLEC', w / 2, h * 0.54, h * 0.72, '#91102d', { weight: '700', font: 'Arial, Helvetica, sans-serif' });
+};
+
 const MAP = {
   fifties_wall03: (c, w, h, s) => G.creamWall(c, w, h, s),
   tnnl_crt1b: (c, w, h, s) => G.floorTiles(c, w, h, s, hex('#8e8b84')),
@@ -843,6 +978,36 @@ const MAP = {
   sign_mesny: (c, w, h) => G.plate(c, w, h, 'Amphi Mesny'),
   sign_boucherot: (c, w, h) => G.plate(c, w, h, 'Amphi Boucherot'),
   sign_ferrie: (c, w, h) => G.plate(c, w, h, 'Amphi Ferrié'),
+  facade: (c, w, h, s) => G.facade(c, w, h, s),
+  roof_gravel: (c, w, h, s) => G.ground(c, w, h, s, hex('#a39a88')),
+  roof_slate: (c, w, h, s) => G.ground(c, w, h, s, hex('#4c566a')),
+  rez_white: (c, w, h, s) => noiseFill(c, w, h, hex('#ece8dd'), 0.08, s, 4, 4),
+  rez1_facade: (c, w, h, s) => G.barWindows(c, w, h, s),
+  rez1_end: (c, w, h, s) => G.barWindows(c, w, h, s, true),
+  rez2_win: (c, w, h, s) => G.recess(c, w, h, s, 2),
+  rez2_bay: (c, w, h, s) => G.recess(c, w, h, s, 1),
+  rez2_side: (c, w, h, s) => G.sideWindow(c, w, h, s),
+  pave_rose: (c, w, h, s) => G.paving(c, w, h, s),
+  asphalt: (c, w, h, s) => G.ground(c, w, h, s, hex('#6b6a69')),
+  path_dirt: (c, w, h, s) => G.ground(c, w, h, s, hex('#a58f70')),
+  sand: (c, w, h, s) => G.ground(c, w, h, s, hex('#d8c394'), 0.6),
+  track_red: (c, w, h, s) => G.ground(c, w, h, s, hex('#a5543f'), 0.6),
+  court_green: (c, w, h, s) => G.ground(c, w, h, s, hex('#5c8a70'), 0.4),
+  court_tennis: (c, w, h, s) => G.court(c, w, h, s, 'tennis'),
+  court_basket: (c, w, h, s) => G.court(c, w, h, s, 'basket'),
+  white_line: (c, w, h, s) => G.solid(c, w, h, s, hex('#e6e3da')),
+  kerb: (c, w, h, s) => G.concrete(c, w, h, s, hex('#cfcabd')),
+  hedge: (c, w, h, s) => G.leaves(c, w, h, s, hex('#6d8a3c')),
+  treeline: (c, w, h, s) => G.treeline(c, w, h, s),
+  bark: (c, w, h, s) => G.bark(c, w, h, s),
+  ...Object.fromEntries(Object.entries({ red: '#8e1f22', blue: '#27406e', grey: '#8d9296', white: '#e4e4e0', black: '#23262a' }).map(([n, k]) => [`car_${n}`, (c, w, h) => { c.fillStyle = k; c.fillRect(0, 0, w, h); }])),
+  car_glass: (c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#2c353b'); g.addColorStop(1, '#171b1f'); c.fillStyle = g; c.fillRect(0, 0, w, h); },
+  car_wheel: (c, w, h) => G.wheel(c, w, h),
+  sign_rez1: (c, w, h) => G.plate(c, w, h, 'Résidence I'),
+  sign_rez2: (c, w, h) => G.plate(c, w, h, 'Résidence II'),
+  sign_supelec: (c, w, h, s) => G.schoolName(c, w, h, s),
+  site_a: (c, w, h, s) => G.siteLetter(c, w, h, s, 'A'),
+  site_b: (c, w, h, s) => G.siteLetter(c, w, h, s, 'B'),
   ru: (c, w, h) => G.signRU(c, w, h),
   logo: (c, w, h, s) => G.signLogo(c, w, h, s, false),
   logoblak: (c, w, h, s) => G.signLogo(c, w, h, s, true),
@@ -892,5 +1057,5 @@ export function generateTexture(name, width, height) {
     const c = [120 + r() * 80, 110 + r() * 80, 100 + r() * 80];
     noiseFill(ctx, w, h, c, 0.15, seed, 4, 3);
   }
-  return { canvas: cv, transparent: isTransparentName(name), light: isLightName(name) };
+  return cv;
 }

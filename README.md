@@ -63,16 +63,25 @@ Node ≥ 22.15. Le port se règle avec `PORT`. En production, mettre `NODE_ENV=p
 
 ## Modifier la map
 
-La map est à nous : ses sources sont dans `maps/src/`, un fichier `.map` par zone (format Valve 220, qui s'ouvre dans [TrenchBroom](https://trenchbroom.github.io) avec le profil Half-Life). On ajoute une zone en ajoutant un fichier.
+La map est à nous : ses sources sont dans `maps/src/`, un fichier `.map` par zone (format Valve 220, qui s'ouvre dans [TrenchBroom](https://trenchbroom.github.io) avec le profil Half-Life). `shared/maps.js` dit quelles zones composent chaque carte :
+
+| Carte | Fichier | Contenu |
+|---|---|---|
+| École | `de_supelec.dsm` | L'intérieur de l'école, porte sud fermée. Match |
+| Résidences | `residences.dsm` | Les résidences I et II et le bois entre les deux. Match |
+| Campus entier | `campus.dsm` | Tout, porte sud ouverte. Balade : ni manches ni bombe |
+
+On ajoute une zone en ajoutant un fichier et en le citant dans `shared/maps.js`.
 
 ```bash
-npm run map                          # recompile maps/src/ en maps/de_supelec.dsm (30 s, lumière comprise)
-node tools/map/compile.mjs --fast    # idem sans la lumière indirecte
+npm run map                          # recompile les trois cartes (environ 3 min, lumière comprise)
+node tools/map/compile.mjs ecole     # une seule carte ; --fast : sans la lumière indirecte
 ```
 
 - Unités : 1 ≈ 1 pouce. Étages à z = 17 et z = 237. Une texture nouvelle se déclare dans `maps/textures.json` (taille) et se dessine dans `client/render/materials.js` ou `textures.js`.
-- Côtés jamais visibles : texture `NULL`. Murs invisibles pour les joueurs seulement : `clip`. Meubles : entité `func_detail`. Lampes : entités `light` ; soleil et ciel : `light_environment`.
-- `test/map.test.mjs` vérifie que la map compilée est à jour, qu'elle n'a pas de trou et que les escaliers et les salles se parcourent.
+- Côtés jamais visibles : texture `NULL`. Murs invisibles pour les joueurs seulement : `clip`. Meubles : entité `func_detail`. Avec `"solid" "0"`, il est dessiné mais on passe au travers : à mettre sur ce qui dépasse à peine d'un mur (porte peinte), sinon les joueurs s'y accrochent en longeant le mur. Lampes : entités `light` ; soleil et ciel : `light_environment`.
+- Arbres : entités `env_tree` (`kind` : oak, pine ou poplar ; `height`), dont le client dessine le feuillage. Surfaces du dehors : `luxel` dans `textures.json` espace les points de lumière.
+- `test/map.test.mjs`, `campus.test.mjs` et `residences.test.mjs` vérifient que les cartes compilées sont à jour, qu'elles n'ont pas de trou et qu'elles se parcourent.
 - `maps/original/de_supelec.bsp` est la map de 2013 ; `tools/map/decompile.mjs` en a tiré les premières sources.
 
 ## Crédits et licences

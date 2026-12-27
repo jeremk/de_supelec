@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { propagation, ROOT_CONTEXT, SpanKind, trace } from '@opentelemetry/api';
 import { WebSocketServer } from 'ws';
 import { parseMap } from '../shared/mapdata.js';
+import { MAPS, DEFAULT_MAP } from '../shared/maps.js';
 import { Room } from './room.js';
 import { TICK_MS } from '../shared/constants.js';
 
@@ -18,14 +19,14 @@ const MAX_ROOMS = 300;
 const ROOM_IDLE_MS = 2 * 60 * 1000;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-const map = parseMap(fs.readFileSync(path.join(ROOT, 'maps', 'de_supelec.dsm')));
+const maps = Object.fromEntries(Object.entries(MAPS).map(([id, { file }]) => [id, parseMap(fs.readFileSync(path.join(ROOT, 'maps', `${file}.dsm`)))]));
 
 // ------------------------------------------------------------------ static files
 
 const STATIC = {
   '/': 'client/index.html',
   '/vendor/three.module.js': 'node_modules/three/build/three.module.min.js',
-  '/maps/de_supelec.dsm': 'maps/de_supelec.dsm',
+  ...Object.fromEntries(Object.values(MAPS).map(({ file }) => [`/maps/${file}.dsm`, `maps/${file}.dsm`])),
 };
 const ALLOWED_DIRS = ['client', 'shared'];
 const TYPES = {
@@ -85,6 +86,12 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: [...rooms.values()].reduce((n, r) => n + r.playerCount, 0) }));
+    return;
+  }
+  if (url.pathname === '/room') { // which map to load before joining
+    const room = rooms.get(normalizeCode(url.searchParams.get('code')));
+    res.writeHead(room ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ map: room?.mapId ?? null }));
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
@@ -182,7 +189,8 @@ wss.on('connection', (ws, req) => {
       if (rooms.size >= MAX_ROOMS) return 'full';
       const code = newCode();
       if (!code) return 'full';
-      room = new Room(code, map);
+      const mapId = typeof msg.map === 'string' && Object.hasOwn(MAPS, msg.map) ? msg.map : DEFAULT_MAP;
+      room = new Room(code, maps[mapId], { mapId, stroll: !!MAPS[mapId].stroll });
       rooms.set(code, room);
     } else {
       room = rooms.get(normalizeCode(msg.code));

@@ -63,7 +63,7 @@ Object.assign(PHOTO, {
   janet_wood: { id: 'paleWood', size: 128, tint: [1, 1, 1], normal: 0.7, spec: 0.3 },
   janet_stage: { id: 'WoodFloor051', size: 85, tint: [1.35, 1.2, 0.95], normal: 0.6, spec: 0.5 },
   janet_beam: { id: 'WoodFloor051', size: 85, tint: [0.42, 0.3, 0.22], normal: 1, spec: 0.2 },
-  grass: { id: 'grass', size: 256, tint: [1, 1, 1], normal: 0.6, spec: 0.02 },
+  grass: { id: 'grass', size: 256, tint: [1.45, 1.3, 1.3], normal: 0.6, spec: 0.02 },
 });
 
 const loader = new THREE.TextureLoader();

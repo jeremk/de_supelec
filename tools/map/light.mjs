@@ -3,12 +3,13 @@
 import os from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { World } from '../../shared/collision.js';
+import { crown } from '../../shared/trees.js';
 import { FACE_INTS, FACE_FLOATS, CONTENTS } from '../../shared/mapdata.js';
 
 // Response fitted on the lightmaps of the original map: they held direct light only.
 export const TONE = { scale: 30.5, gamma: 0.49 };
 const BOUNCE = 0.6; // strength of the bounced light, which the original did not have
-const CELL = 32, RAYS = 96, REACH = 2500, FAR_LIGHT = 1400;
+const CELL = 32, RAYS = 96, REACH = 24000, FAR_LIGHT = 1400;
 
 const lightsOf = (map) => map.entities.filter((e) => e.classname === 'light').map((e) => {
   const c = (e._light || e.light || '255 255 255 200').split(/\s+/).map(Number);
@@ -24,6 +25,13 @@ const sunOf = (map) => {
   const rgb = (s) => { const [r, g, b, i] = s.split(/\s+/).map(Number); return [r, g, b].map((x) => ((x / 255) * i) / 1e4); };
   return { to: [-Math.cos(yaw) * Math.cos(pitch), -Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch)], sun: rgb(e._light), sky: rgb(e._sky) };
 };
+
+// Leaves are drawn by the client: here each env_tree is an ellipsoid that lets part of the sun through.
+const LEAK = 0.22;
+const crownsOf = (map) => map.entities.filter((e) => e.classname === 'env_tree').map((e) => {
+  const [x, y, z] = e.origin.split(/\s+/).map(Number), { r, z0, z1 } = crown(e.kind, Number(e.height));
+  return { o: [x, y, z + (z0 + z1) / 2], r: [r, r, (z1 - z0) / 2] };
+});
 
 export async function bake(map, textures, { bounces = 1, threads = Math.min(20, os.availableParallelism()), linear = false } = {}) {
   const n = map.lighting.length;
@@ -73,12 +81,16 @@ function radiosity(map, refl, last) {
     const ofs = I[f * FACE_INTS + 3], w = I[f * FACE_INTS + 4], h = I[f * FACE_INTS + 5];
     if (ofs < 0) continue;
     const o = f * FACE_FLOATS, n = [map.faceFloats[o], map.faceFloats[o + 1], map.faceFloats[o + 2]], s = side(n), d = planeD(map, f), r = refl[I[f * FACE_INTS + 2]];
+    const cells = Math.round(1 / Math.max(...map.faceFloats.subarray(o + 11, o + 14)) / CELL), steps = cells > 1 ? Array.from({ length: cells }, (_, k) => (k + 0.5) / cells - 0.5) : [0];
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-      const k = cellKey(place(map, f, i, j, d), s), q = ofs + (j * w + i) * 3;
-      let a = acc.get(k);
-      if (!a) acc.set(k, a = [0, 0, 0, 0]);
-      for (let c = 0; c < 3; c++) a[c] += last[q + c] * r[c];
-      a[3]++;
+      const q = ofs + (j * w + i) * 3;
+      for (const di of steps) for (const dj of steps) { // a coarse sample fills every cell it covers
+        const k = cellKey(place(map, f, i + di, j + dj, d), s);
+        let a = acc.get(k);
+        if (!a) acc.set(k, a = [0, 0, 0, 0]);
+        for (let c = 0; c < 3; c++) a[c] += last[q + c] * r[c];
+        a[3]++;
+      }
     }
   }
   for (const a of acc.values()) for (let c = 0; c < 3; c++) a[c] /= a[3];
@@ -88,7 +100,12 @@ function radiosity(map, refl, last) {
 if (!isMainThread && workerData?.refl) {
   const { map, faces } = workerData;
   const world = new World(map).sets[0];
-  const lights = lightsOf(map), env = sunOf(map);
+  const lights = lightsOf(map), env = sunOf(map), crowns = env ? crownsOf(map) : [];
+  const shade = (p, near) => near.some(({ o, r }) => { // does the ray towards the sun cross one of these crowns?
+    let a = 0, b = 0, c = -1;
+    for (let k = 0; k < 3; k++) { const q = (p[k] - o[k]) / r[k], v = env.to[k] / r[k]; a += v * v; b += q * v; c += q * q; }
+    return b * b > a * c && (b < 0 || c < 0);
+  }) ? LEAK : 1;
   const dirs = Array.from({ length: RAYS }, (_, i) => { // cosine-weighted hemisphere
     const u = (i + 0.5) / RAYS, a = i * 2.399963;
     return [Math.sqrt(u) * Math.cos(a), Math.sqrt(u) * Math.sin(a), Math.sqrt(1 - u)];
@@ -133,10 +150,15 @@ if (!isMainThread && workerData?.refl) {
       const data = new Float32Array(out.length * 3);
       if (!bounce) {
         const facing = env ? env.to[0] * n[0] + env.to[1] * n[1] + env.to[2] * n[2] : 0;
+        const c0 = out[out.length >> 1][0], size = Math.max(...out.map((pts) => Math.hypot(pts[0][0] - c0[0], pts[0][1] - c0[1], pts[0][2] - c0[2])));
+        const near = facing > 0 ? crowns.filter(({ o, r }) => { // crowns whose shadow can reach this face
+          const v = [o[0] - c0[0], o[1] - c0[1], o[2] - c0[2]], t = v[0] * env.to[0] + v[1] * env.to[1] + v[2] * env.to[2];
+          return Math.hypot(v[0] - env.to[0] * t, v[1] - env.to[1] * t, v[2] - env.to[2] * t) < size + Math.max(...r);
+        }) : [];
         if (facing > 0) out.forEach((pts, k) => {
           for (const p of pts) {
-            const t = world.trace(p, off(p, env.to, 9000), null);
-            if (t.fraction < 1 && !t.startsolid && t.contents === CONTENTS.SKY) for (let c = 0; c < 3; c++) data[k * 3 + c] += (env.sun[c] * facing) / 4;
+            const t = world.trace(p, off(p, env.to, 24000), null);
+            if (t.fraction < 1 && !t.startsolid && t.contents === CONTENTS.SKY) for (let c = 0, lit = shade(p, near); c < 3; c++) data[k * 3 + c] += (env.sun[c] * facing * lit) / 4;
           }
         });
         const p0 = out[0][0], reach = lights.filter((l) => (l.o[0] - p0[0]) * n[0] + (l.o[1] - p0[1]) * n[1] + (l.o[2] - p0[2]) * n[2] > 0);
