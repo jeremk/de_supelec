@@ -8,7 +8,7 @@ import {
 } from '/shared/constants.js';
 import { simulateCmd, unpackSimState, currentItem } from '/shared/sim.js';
 import { angleVectors } from '/shared/pmove.js';
-import { rayPlayer, playerBox } from '/shared/hitbox.js';
+import { rayPlayer, playerBox } from '/shared/hitzones.js';
 import {
   AutoFire, assistStep, assistTarget, glassPanes, lookGain, nextShot, repeatTrigger, targetOnRay,
 } from '/shared/touch-assist.js';

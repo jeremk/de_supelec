@@ -4,7 +4,7 @@
 
 import { BTN, TICK_DT, WEAPONS } from './constants.js';
 import { currentItem } from './sim.js';
-import { rayPlayer } from './hitbox.js';
+import { rayPlayer } from './hitzones.js';
 import { angleVectors } from './pmove.js';
 
 const DEG = Math.PI / 180;

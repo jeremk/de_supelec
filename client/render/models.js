@@ -184,7 +184,7 @@ export class PlayerModel {
   }
 
   // duck: 0..1, speed: horizontal u/s, dt, pitch degrees.
-  // Matches shared/hitbox.js: standing head centre 64.5 above the feet, ducked 30.
+  // Matches shared/hitzones.js: standing head centre 64.5 above the feet, ducked 30.
   pose(duck, speed, dt, pitch, onground) {
     const stride = Math.min(1, speed / 250);
     this.walkPhase += dt * (speed / 30);
