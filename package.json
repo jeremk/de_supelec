@@ -4,7 +4,9 @@
   "description": "Counter-Strike-like multiplayer browser FPS on the de_supelec map",
   "type": "module",
   "private": true,
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
@@ -13,6 +15,6 @@
   },
   "dependencies": {
     "three": "0.170.0",
-    "ws": "8.18.0"
+    "ws": "8.23.4"
   }
 }
