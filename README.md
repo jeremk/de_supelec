@@ -48,7 +48,7 @@ npm start          # http://localhost:3000
 npm test           # moteur, règles, réseau de bout en bout
 ```
 
-Node ≥ 20. Le port se règle avec `PORT`. En production, mettre `NODE_ENV=production` (cache des fichiers en mémoire).
+Node ≥ 22.15. Le port se règle avec `PORT`. En production, mettre `NODE_ENV=production` (cache des fichiers en mémoire).
 
 ## Architecture
 

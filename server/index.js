@@ -6,6 +6,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { propagation, ROOT_CONTEXT, SpanKind, trace } from '@opentelemetry/api';
 import { WebSocketServer } from 'ws';
 import { parseMap } from '../shared/mapdata.js';
 import { Room } from './room.js';
@@ -162,7 +163,10 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
 });
 
-wss.on('connection', (ws) => {
+// Does nothing unless server/tracing.js is loaded.
+const tracer = trace.getTracer('de_supelec');
+
+wss.on('connection', (ws, req) => {
   let room = null;
   let player = null;
   ws.isAlive = true;
@@ -171,6 +175,24 @@ wss.on('connection', (ws) => {
   let lastRefill = Date.now();
 
   const send = (obj) => { try { ws.send(JSON.stringify(obj)); } catch { /* closed */ } };
+
+  // Returns why the player cannot enter, or null.
+  const enter = (msg) => {
+    if (msg.t === 'create') {
+      if (rooms.size >= MAX_ROOMS) return 'full';
+      const code = newCode();
+      if (!code) return 'full';
+      room = new Room(code, map);
+      rooms.set(code, room);
+    } else {
+      room = rooms.get(normalizeCode(msg.code));
+      if (!room) return 'notfound';
+    }
+    player = room.addPlayer(ws, msg.name);
+    if (player) return null;
+    room = null;
+    return 'roomfull';
+  };
 
   // One player's message must never stop the server, which holds everyone's games.
   ws.on('message', (data, isBinary) => {
@@ -192,20 +214,19 @@ wss.on('connection', (ws) => {
     if (!msg || typeof msg !== 'object') return;
 
     if (!player) {
-      if (msg.t === 'create') {
-        if (rooms.size >= MAX_ROOMS) return send({ t: 'error', k: 'full' });
-        const code = newCode();
-        if (!code) return send({ t: 'error', k: 'full' });
-        room = new Room(code, map);
-        rooms.set(code, room);
-      } else if (msg.t === 'join') {
-        const code = normalizeCode(msg.code);
-        room = rooms.get(code);
-        if (!room) return send({ t: 'error', k: 'notfound' });
-      } else return;
-      player = room.addPlayer(ws, msg.name);
-      if (!player) { room = null; return send({ t: 'error', k: 'roomfull' }); }
-      send(room.welcome(player));
+      if (msg.t !== 'create' && msg.t !== 'join') return;
+      // The HTTP instrumentation does not see WebSockets: continue the trace of the upgrade
+      // request here. Nothing is traced after that, at up to 200 messages/s per player.
+      const span = tracer.startSpan(`room ${msg.t}`, { kind: SpanKind.SERVER }, propagation.extract(ROOT_CONTEXT, req.headers));
+      const refused = enter(msg);
+      if (refused) {
+        span.setAttribute('game.refused', refused);
+        send({ t: 'error', k: refused });
+      } else {
+        span.setAttribute('game.players', room.playerCount);
+        send(room.welcome(player));
+      }
+      span.end();
       return;
     }
     room.onMessage(player, msg);

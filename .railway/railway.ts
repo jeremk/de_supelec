@@ -17,7 +17,11 @@ export default defineRailway(() => {
     // Rooms live in the server's memory: with a second replica, players who
     // join the same code could land on different servers.
     replicas: { "europe-west4-drams3a": 1 },
-    env: { NODE_ENV: preserve() },
+    // Railway gives server/tracing.js its OTEL_EXPORTER_OTLP_* variables.
+    tracing: { enabled: true },
+    // Railway only receives traces, and exporting metrics every minute would keep the
+    // service from sleeping.
+    env: { NODE_ENV: preserve(), OTEL_METRICS_EXPORTER: "none", OTEL_LOGS_EXPORTER: "none" },
   });
 
   return project("de_supelec", {
