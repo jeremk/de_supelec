@@ -359,13 +359,13 @@ G.fence = (ctx, w, h) => {
   }
 };
 
-G.ladder = (ctx, w, h) => {
+G.ladder = (ctx, w, h, rails = '#7d7f7a', rungs = '#8f918b') => {
   ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = '#7d7f7a';
+  ctx.fillStyle = rails;
   const rail = Math.max(2, w * 0.14);
   ctx.fillRect(0, 0, rail, h);
   ctx.fillRect(w - rail, 0, rail, h);
-  ctx.fillStyle = '#8f918b';
+  ctx.fillStyle = rungs;
   const rh = Math.max(2, h * 0.14);
   ctx.fillRect(0, h * 0.43, w, rh);
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -389,7 +389,7 @@ G.glass = (ctx, w, h, seed, base = hex('#7fa8c8')) => {
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
     ctx.save(); ctx.translate(x, 0); ctx.transform(1, 0, -0.5, 1, 0, 0); ctx.fillRect(0, 0, w * 0.06, h); ctx.restore();
   }
-  frame(ctx, w, h, Math.max(1, w / 64), 'rgba(40,60,80,0.6)');
+  frame(ctx, w, h, Math.max(1, w / 64), 'rgba(38,34,30,0.85)');
 };
 
 G.lightPanel = (ctx, w, h) => {
@@ -404,25 +404,22 @@ G.lightPanel = (ctx, w, h) => {
 };
 
 G.compLights = (ctx, w, h) => {
-  ctx.fillStyle = '#dad6c8';
+  ctx.fillStyle = '#e4e1d8';
   ctx.fillRect(0, 0, w, h);
-  frame(ctx, w, h, Math.max(1, w / 16), '#8d8a80');
 };
 
+// Glazed partition of the corridors: pale metal frame, frosted panes, solid lower part.
 G.screen = (ctx, w, h, seed) => {
-  ctx.fillStyle = '#d9dcd8';
+  noiseFill(ctx, w, h, hex('#c9d6da'), 0.06, seed, 2, 3);
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, 'rgba(255,255,255,0.35)'); g.addColorStop(0.5, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(120,145,155,0.25)');
+  ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
-  frame(ctx, w, h, w * 0.06, '#9ea29d');
-  ctx.fillStyle = '#f6f8f5';
-  ctx.fillRect(w * 0.08, h * 0.1, w * 0.84, h * 0.8);
-  const r = rng(seed);
-  const cols = ['#2a5db0', '#b02a2a', '#2a8a3a'];
-  for (let i = 0; i < 6; i++) {
-    ctx.fillStyle = cols[i % 3];
-    ctx.globalAlpha = 0.5;
-    ctx.fillRect(w * 0.14, h * (0.18 + i * 0.11), w * (0.2 + r() * 0.5), Math.max(1, h * 0.03));
-  }
-  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#d8d4c8';
+  ctx.fillRect(0, h * 0.72, w, h * 0.28);
+  frame(ctx, w, h, w * 0.035, '#b9b4a6');
+  ctx.fillStyle = '#b9b4a6';
+  ctx.fillRect(0, h * 0.7, w, h * 0.04);
 };
 
 G.trim = (ctx, w, h, seed, base) => {
@@ -467,13 +464,42 @@ G.signRU = (ctx, w, h) => {
   text(ctx, 'RESTAURANT UNIVERSITAIRE', w * 0.5, h * 0.8, h * 0.09, '#333', { weight: '700', maxWidth: w * 0.9 });
 };
 
+// The school's logo of the time, as vectors: blue panel, star, serif name. Units: the panel is 1000 wide.
+export const LOGO_ASPECT = 1.0;
+const LOGO_NAME = new Path2D('M695 651L658 665L654 667L652 670L653 673L659 677L666 680L671 684L674 690L675 705L675 883L673 893L669 898L662 900L653 901L649 904L648 908L650 910L653 911L658 911L695 910L722 911L725 910L726 906L726 903L723 901L715 900L709 898L704 893L702 888L702 670L703 657L702 654L699 651ZM67 659L43 665L30 670L17 679L9 688L4 696L-1 708L-3 720L-3 737L-2 747L4 759L9 766L15 773L28 782L75 810L90 821L96 827L101 834L106 848L107 853L107 864L102 875L97 883L93 888L86 893L76 899L64 901L54 901L41 899L29 894L23 888L15 879L9 869L6 860L1 857L-3 858L-6 860L-6 861L-6 865L-2 898L-1 902L1 904L7 908L25 913L46 916L59 916L82 913L96 909L106 904L115 897L126 886L133 878L137 868L141 845L141 835L137 817L132 807L123 796L116 790L103 780L62 758L46 747L34 736L28 727L26 715L27 707L29 698L33 690L40 684L45 680L59 674L78 675L91 679L101 687L107 696L112 713L114 716L117 718L121 717L125 714L127 709L125 700L124 672L122 668L113 665L92 660ZM615 664L605 669L556 718L555 720L555 722L557 724L564 724L571 722L618 692L625 687L630 679L629 671L623 665ZM192 755L179 758L152 762L149 764L148 768L149 770L151 772L162 773L168 775L172 779L174 783L176 793L176 876L180 891L185 900L194 908L203 913L212 915L227 916L237 914L241 913L251 908L273 891L275 891L276 893L275 912L278 914L280 915L287 913L323 899L326 895L327 893L326 891L325 890L320 890L310 890L305 887L303 876L303 845L303 778L304 763L303 756L300 755L295 754L280 758L253 762L250 764L249 765L249 768L250 771L253 773L263 773L269 775L274 780L276 788L276 868L276 873L273 877L264 884L255 889L242 892L232 892L225 891L218 889L211 883L205 872L203 861L204 760L201 755L197 754ZM368 754L342 767L334 770L330 773L329 775L329 778L331 781L341 786L346 791L348 794L349 798L349 976L348 982L342 989L323 993L320 996L323 997L340 997L408 997L409 996L407 994L386 990L380 986L377 976L376 959L376 921L377 916L379 915L383 915L402 916L422 913L435 909L447 903L463 893L479 877L484 869L488 859L494 838L494 825L493 815L489 801L484 789L474 776L469 771L455 760L438 755L431 754L423 754L409 760L383 773L378 774L375 772L375 760L374 755L373 754ZM577 755L561 760L545 770L536 781L526 796L521 806L517 820L515 830L515 856L516 862L521 875L526 885L531 892L543 903L550 908L560 913L575 916L587 916L601 913L611 909L619 904L630 895L640 883L641 878L641 876L639 874L634 874L630 877L615 888L606 891L597 892L587 891L576 888L568 883L562 879L556 872L552 866L547 856L542 835L542 825L543 821L544 820L549 819L637 819L641 817L642 815L642 806L639 789L634 779L629 772L624 767L614 760L600 755L589 754ZM795 755L779 760L769 765L763 770L753 781L743 797L737 811L733 827L732 835L732 855L738 874L742 883L747 890L753 897L761 904L767 908L777 913L793 916L803 916L817 914L829 908L837 903L850 891L858 881L858 878L857 875L853 874L849 875L840 883L830 889L820 892L808 892L794 888L786 884L778 877L767 863L762 850L759 833L760 824L761 821L763 820L768 819L853 819L857 818L859 815L859 803L856 788L850 777L845 770L832 760L819 755L808 754ZM947 755L929 760L919 765L912 770L898 784L888 799L883 811L878 835L878 849L883 870L888 882L893 890L905 903L914 909L923 913L936 915L950 916L961 914L967 913L977 908L985 903L996 892L1007 880L1009 875L1010 871L1009 869L1006 867L1004 867L988 881L978 888L964 892L951 892L939 888L930 883L923 875L913 859L909 846L907 838L906 823L908 804L913 793L919 784L927 775L935 770L948 767L953 767L960 770L967 776L980 793L988 798L993 798L998 796L1002 792L1005 787L1006 783L1005 780L1001 771L995 765L987 760L972 755L966 754L956 754ZM578 768L584 767L594 769L597 770L603 775L610 783L612 793L611 798L610 802L604 807L599 808L582 809L549 809L546 807L546 805L546 801L551 791L557 782L563 775L569 771ZM794 768L803 767L810 769L816 771L820 774L826 781L829 793L827 801L825 804L822 806L818 808L798 809L768 809L763 808L762 805L768 792L773 784L777 778L787 770ZM394 780L406 778L418 778L427 780L438 785L449 796L453 801L459 811L464 831L464 845L463 853L459 868L454 878L449 885L440 891L436 894L423 899L416 900L401 899L395 898L385 893L380 888L378 883L376 876L377 793L378 789L382 785Z');
+export function drawSupelecLogo(ctx, x, y, w, ink = '#91102d') {
+  const P = (px, py) => [(px - 40) * 2.5, (py - 24) * 2.5]; // measured on a 400-wide reference
+  const [cx, cy] = P(314, 119);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(w / 1000, w / 1000);
+  ctx.save();
+  ctx.fillStyle = '#01478d';
+  ctx.beginPath();
+  ctx.rect(0, 0, 1000, 618);
+  ctx.fill();
+  ctx.clip();
+  ctx.fillStyle = ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 9;
+  // each ray: thin line to the panel's edge, plus a spike (tip, half-width at the star's centre)
+  for (const [ex, ey, tx, ty, half] of [[38, 190.5, 234, 140, 11], [442, 85.5, 396, 97, 11], [289.5, 22, 293, 38, 11], [354.5, 273, 336, 200, 11]]) {
+    const [x1, y1] = P(ex, ey), [x2, y2] = P(tx, ty);
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x2, y2); ctx.lineTo(x1, y1); ctx.stroke();
+    const l = Math.hypot(x2 - cx, y2 - cy), nx = (-(y2 - cy) / l) * half * 2.5, ny = ((x2 - cx) / l) * half * 2.5;
+    ctx.beginPath(); ctx.moveTo(cx + nx, cy + ny); ctx.lineTo(x2, y2); ctx.lineTo(cx - nx, cy - ny); ctx.fill();
+  }
+  ctx.beginPath(); ctx.arc(cx, cy, 67, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = ink;
+  ctx.fill(LOGO_NAME, 'evenodd');
+  ctx.restore();
+}
+
 G.signLogo = (ctx, w, h, seed, dark = false) => {
-  signBase(ctx, w, h, dark ? '#101418' : '#f4f2ec', dark ? '#3c4a5a' : '#1f3b6e');
-  ctx.fillStyle = dark ? '#d8b04a' : '#1f3b6e';
-  ctx.beginPath(); ctx.arc(w * 0.5, h * 0.38, Math.min(w, h) * 0.22, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = dark ? '#101418' : '#f4f2ec';
-  ctx.beginPath(); ctx.arc(w * 0.5, h * 0.38, Math.min(w, h) * 0.14, 0, Math.PI * 2); ctx.fill();
-  text(ctx, 'SUPÉLEC', w * 0.5, h * 0.78, h * 0.16, dark ? '#d8b04a' : '#1f3b6e', { maxWidth: w * 0.9 });
+  ctx.fillStyle = dark ? '#14171c' : '#f1efe8';
+  ctx.fillRect(0, 0, w, h);
+  const lw = Math.min(w * 0.8, (h * 0.86) / LOGO_ASPECT);
+  drawSupelecLogo(ctx, (w - lw) / 2, (h - lw * LOGO_ASPECT) / 2, lw, dark ? '#f1efe8' : undefined);
 };
 
 G.signEnjoy = (ctx, w, h, seed, { dark = false, mirror = false, team = false } = {}) => {
@@ -561,7 +587,7 @@ const MAP = {
   tk_fabric: (c, w, h, s) => G.carpet(c, w, h, s, hex('#a8977a')),
   cstrike_fj2dock: (c, w, h, s) => G.wood(c, w, h, s, hex('#6e4a2c'), 4, false),
   generic99: (c, w, h, s) => G.plaster(c, w, h, s, hex('#c9c6bd')),
-  glassblue1: (c, w, h, s) => G.glass(c, w, h, s, hex('#86b2d6')),
+  glassblue1: (c, w, h, s) => G.glass(c, w, h, s, hex('#b4c6ca')),
   c3a2a_tnk1b: (c, w, h, s) => G.tank(c, w, h, s),
   c1a4_silo2b: (c, w, h, s) => G.concretePanels(c, w, h, s, hex('#8c8c86')),
   ikgrndte: (c, w, h, s) => G.floorTiles(c, w, h, s, hex('#a0623f')),
@@ -571,7 +597,7 @@ const MAP = {
   murblanc: (c, w, h, s) => G.paintedWall(c, w, h, s, hex('#e6e3da')),
   lab1_comp3f: (c, w, h, s) => G.compLights(c, w, h, s),
   tnnl_flr1: (c, w, h, s) => G.metalFloor(c, w, h, s),
-  ladder2b: (c, w, h) => G.ladder(c, w, h),
+  ladder2b: (c, w, h) => G.ladder(c, w, h, '#ddd7cb', '#e6e1d6'), // white guard rails of the gallery
   ladder1: (c, w, h) => G.ladder(c, w, h),
   lab1_skr3: (c, w, h, s) => G.screen(c, w, h, s),
   generic102b: (c, w, h, s) => G.trim(c, w, h, s, hex('#9a968c')),
@@ -620,7 +646,8 @@ export function baseTextureName(name) {
 }
 
 export function isTransparentName(name) { return name.startsWith('{'); }
-export function isLightName(name) { return name.includes('~'); }
+// '~' marks light textures, but the map also uses ~lab1_comp3f as plain white laminate (tables, counters, frames).
+export function isLightName(name) { return name.includes('~') && !/lab1_comp3f/i.test(name); }
 
 const NO_DRAW = new Set(['sky', 'aaatrigger', 'clip', 'null', 'origin', 'bevel', 'hint', 'skip', 'trigger', 'clipbevel']);
 export function isNoDraw(name) { return NO_DRAW.has(name.toLowerCase()); }
