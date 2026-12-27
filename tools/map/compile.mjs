@@ -18,7 +18,8 @@ export function build(sources, textures) {
   const list = [world];
   for (const { file, text } of sources) for (const e of readMap(text, file)) {
     const solids = e.brushes.map((b) => toSolid(b, file));
-    if (e.keys.classname === 'worldspawn' || e.keys.classname === 'func_group') world.solids.push(...solids);
+    if (e.keys.classname === 'func_detail') for (const s of solids) s.detail = true;
+    if (['worldspawn', 'func_group', 'func_detail'].includes(e.keys.classname)) world.solids.push(...solids);
     else list.push({ keys: e.keys, solids });
   }
   const planes = [], brushes = [], brushBounds = [], verts = [], faceInts = [], faceFloats = [], models = [], names = [], entities = [];

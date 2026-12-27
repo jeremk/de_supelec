@@ -70,6 +70,16 @@ test('the stairs are walked up and down', () => {
   }
 });
 
+test('the library and the Janet theatre are open, from the blue hall and from the gym gallery', () => {
+  const stage = [[-1120, 3150, 274], [-1120, 3300, 274], [-1360, 3900, 274], [-1360, 4150, 274], [-1360, 4990, 113], [-1330, 5040, 113], [-1123, 5090, 129]];
+  const fromHall = [[-940, 1150, 274], [-940, 1340, 274], [-1070, 1340, 274], [-1070, 3140, 274], ...stage];
+  near(stroll(...fromHall), 93);
+  near(stroll(...fromHall.toReversed()), 237);
+  const fromGallery = [[-660, 3440, 274], [-1000, 3440, 274], [-886, 3900, 274], [-886, 4150, 274], [-886, 5040, 113]];
+  near(stroll(...fromGallery), 77);
+  near(stroll(...fromGallery.toReversed()), 237);
+});
+
 test('sliding along a wall never catches on the joint between two brushes', () => {
   const box = (x0, x1) => [1, 0, 0, x1, -1, 0, 0, -x0, 0, 1, 0, 0, 0, -1, 0, 32, 0, 0, 1, 100, 0, 0, -1, 0]; // wall behind y = 0
   const wall = new World({

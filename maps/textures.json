@@ -65,5 +65,22 @@
   "gym_floor": {"size": [64, 64]},
   "gym_ochre": {"size": [64, 64]},
   "gym_side": {"size": [64, 64]},
-  "gym_end": {"size": [64, 64]}
+  "gym_end": {"size": [64, 64]},
+  "bib_panel": {"size": [64, 64]},
+  "bib_yellow": {"size": [64, 64]},
+  "bib_table": {"size": [64, 64]},
+  "bib_wood": {"size": [64, 64]},
+  "bib_frame": {"size": [64, 64]},
+  "janet_wood": {"size": [64, 64], "reflect": [0.65, 0.5, 0.32]},
+  "janet_stage": {"size": [64, 64]},
+  "janet_beam": {"size": [64, 64]},
+  "grass": {"size": [64, 64], "reflect": [0.25, 0.3, 0.12]},
+  "bib_books": {"size": [320, 84]},
+  "bib_books2": {"size": [320, 84]},
+  "chalkboard": {"size": [512, 144]},
+  "janet_seat": {"size": [48, 48]},
+  "sign_bib": {"size": [384, 72]},
+  "sign_janet": {"size": [384, 72]},
+  "sign_mesny": {"size": [384, 72]},
+  "sign_ferrie": {"size": [384, 72]}
 }

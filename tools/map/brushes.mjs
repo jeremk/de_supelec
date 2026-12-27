@@ -59,6 +59,7 @@ function subtract(w, b) { // parts of polygon w outside brush b
 }
 
 // Visible polygons of a list of brushes: every drawn side minus what the other brushes cover.
+// Detail brushes (furniture) do not cut the walls and floors they stand on, which would only shred them.
 export function visibleFaces(solids) {
   const faces = [];
   const order = solids.map((_, i) => i).sort((a, b) => solids[a].mins[0] - solids[b].mins[0]);
@@ -67,15 +68,16 @@ export function visibleFaces(solids) {
     const near = [];
     for (const j of order) {
       if (solids[j].mins[0] > a.maxs[0] + 0.01) break;
-      if (j !== i && solids[j].contents !== CLIP && overlap(a, solids[j])) near.push(j);
+      if (j !== i && solids[j].contents !== CLIP && (a.detail || !solids[j].detail) && overlap(a, solids[j])) near.push(j);
     }
     for (const s of a.sides) {
       if (NODRAW.has(s.tex.toLowerCase())) continue;
       let parts = [s.w];
       for (const j of near) {
         const b = solids[j];
-        // two brushes showing the same surface: the first one draws it
-        if (j > i && b.sides.some((o) => dot(o.n, s.n) > 0.9999 && Math.abs(o.d - s.d) < 0.02 && !NODRAW.has(o.tex.toLowerCase()))) continue;
+        // two brushes sharing the same surface: the first one that shows it draws it
+        const twin = b.sides.find((o) => dot(o.n, s.n) > 0.9999 && Math.abs(o.d - s.d) < 0.02);
+        if (twin && (j > i || NODRAW.has(twin.tex.toLowerCase()))) continue;
         parts = parts.flatMap((w) => subtract(w, b));
         if (!parts.length) break;
       }

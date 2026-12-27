@@ -1,8 +1,9 @@
-// Lightmap baker: direct light of the "light" entities plus a few bounces, traced against the world's brushes.
+// Lightmap baker: direct light of the "light" entities and the sun (light_environment, through any
+// opening on the sky), plus the sky's glow and a bounce, traced against the world's brushes.
 import os from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { World } from '../../shared/collision.js';
-import { FACE_INTS, FACE_FLOATS } from '../../shared/mapdata.js';
+import { FACE_INTS, FACE_FLOATS, CONTENTS } from '../../shared/mapdata.js';
 
 // Response fitted on the lightmaps of the original map: they held direct light only.
 export const TONE = { scale: 30.5, gamma: 0.49 };
@@ -15,7 +16,16 @@ const lightsOf = (map) => map.entities.filter((e) => e.classname === 'light').ma
   return { o: e.origin.split(/\s+/).map(Number), c: [r, g, b].map((x) => (x / 255) * i) };
 });
 
-export async function bake(map, textures, { bounces = 1, threads = Math.min(14, os.availableParallelism()), linear = false } = {}) {
+// light_environment: angles "pitch yaw 0" the light travels along, _light the sun, _sky the glow of the sky.
+const sunOf = (map) => {
+  const e = map.entities.find((x) => x.classname === 'light_environment');
+  if (!e) return null;
+  const [pitch, yaw] = e.angles.split(/\s+/).map((x) => (Number(x) * Math.PI) / 180);
+  const rgb = (s) => { const [r, g, b, i] = s.split(/\s+/).map(Number); return [r, g, b].map((x) => ((x / 255) * i) / 1e4); };
+  return { to: [-Math.cos(yaw) * Math.cos(pitch), -Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch)], sun: rgb(e._light), sky: rgb(e._sky) };
+};
+
+export async function bake(map, textures, { bounces = 1, threads = Math.min(20, os.availableParallelism()), linear = false } = {}) {
   const n = map.lighting.length;
   const total = new Float32Array(new SharedArrayBuffer(n * 4)); // everything that arrives
   const last = new Float32Array(new SharedArrayBuffer(n * 4)); // what the latest pass added
@@ -78,7 +88,7 @@ function radiosity(map, refl, last) {
 if (!isMainThread && workerData?.refl) {
   const { map, faces } = workerData;
   const world = new World(map).sets[0];
-  const lights = lightsOf(map);
+  const lights = lightsOf(map), env = sunOf(map);
   const dirs = Array.from({ length: RAYS }, (_, i) => { // cosine-weighted hemisphere
     const u = (i + 0.5) / RAYS, a = i * 2.399963;
     return [Math.sqrt(u) * Math.cos(a), Math.sqrt(u) * Math.sin(a), Math.sqrt(1 - u)];
@@ -122,6 +132,13 @@ if (!isMainThread && workerData?.refl) {
       const { n, out } = samples(f);
       const data = new Float32Array(out.length * 3);
       if (!bounce) {
+        const facing = env ? env.to[0] * n[0] + env.to[1] * n[1] + env.to[2] * n[2] : 0;
+        if (facing > 0) out.forEach((pts, k) => {
+          for (const p of pts) {
+            const t = world.trace(p, off(p, env.to, 9000), null);
+            if (t.fraction < 1 && !t.startsolid && t.contents === CONTENTS.SKY) for (let c = 0; c < 3; c++) data[k * 3 + c] += (env.sun[c] * facing) / 4;
+          }
+        });
         const p0 = out[0][0], reach = lights.filter((l) => (l.o[0] - p0[0]) * n[0] + (l.o[1] - p0[1]) * n[1] + (l.o[2] - p0[2]) * n[2] > 0);
         out.forEach((pts, k) => {
           for (const p of pts) for (const l of reach) {
@@ -144,6 +161,7 @@ if (!isMainThread && workerData?.refl) {
           for (const r of rays) {
             const t = world.trace(p, [p[0] + r[0], p[1] + r[1], p[2] + r[2]], null);
             if (t.fraction === 1 || t.startsolid) continue;
+            if (t.contents === CONTENTS.SKY) { if (env && bounce === 1) for (let c = 0; c < 3; c++) data[k * 3 + c] += env.sky[c] / RAYS; continue; }
             const hit = grid.get(cellKey(off(t.endpos, t.normal, -0.06), side(t.normal)));
             if (hit) for (let c = 0; c < 3; c++) data[k * 3 + c] += (hit[c] * BOUNCE) / RAYS;
           }
