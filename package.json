@@ -13,5 +13,8 @@
   "dependencies": {
     "three": "0.170.0",
     "ws": "8.18.0"
+  },
+  "devDependencies": {
+    "railway": "3.26.0"
   }
 }
