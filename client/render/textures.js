@@ -767,6 +767,7 @@ const MAP = {
   sign_bib: (c, w, h) => G.plate(c, w, h, 'Bibliothèque'),
   sign_janet: (c, w, h) => G.plate(c, w, h, 'Amphi Janet'),
   sign_mesny: (c, w, h) => G.plate(c, w, h, 'Amphi Mesny'),
+  sign_boucherot: (c, w, h) => G.plate(c, w, h, 'Amphi Boucherot'),
   sign_ferrie: (c, w, h) => G.plate(c, w, h, 'Amphi Ferrié'),
   ru: (c, w, h) => G.signRU(c, w, h),
   logo: (c, w, h, s) => G.signLogo(c, w, h, s, false),

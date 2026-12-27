@@ -86,6 +86,21 @@ test('behind the counter of the pizza stand, through the gap on its right', () =
   near(stroll(...way.toReversed()), 237);
 });
 
+test('the four lecture theatres by the south entrance: in from the hall, down the aisle to the last row, on to the next one', () => {
+  const ways = {
+    'Ferrie': [[-463, -1300, 274], [-463, -1500, 274], [-505, -1540, 274], [-505, -2080, 274]],
+    'its twin': [[561, -1300, 274], [561, -1500, 274], [603, -1540, 274], [603, -2080, 274]],
+    'Mesny': [[-1010, -1175, 274], [-1060, -1152, 274], [-1100, -1138, 274], [-1220, -1130, 274], [-1225, -1227, 274], [-1300, -1227, 274], [-1810, -1227, 274]],
+    'Boucherot': [[1160, -1174, 274], [1350, -1174, 274], [1360, -1258, 274], [1435, -1258, 274], [1950, -1258, 274]],
+  };
+  for (const w of Object.values(ways)) {
+    near(stroll(...w), 237);
+    near(stroll(...w.toReversed()), 237);
+  }
+  near(stroll([-1040, -1500, 274], [-1040, -1710, 274], [-1200, -1710, 274]), 237);
+  near(stroll([1138, -1500, 274], [1138, -1710, 274], [1340, -1710, 274]), 237);
+});
+
 test('sliding along a wall never catches on the joint between two brushes', () => {
   const box = (x0, x1) => [1, 0, 0, x1, -1, 0, 0, -x0, 0, 1, 0, 0, 0, -1, 0, 32, 0, 0, 1, 100, 0, 0, -1, 0]; // wall behind y = 0
   const wall = new World({

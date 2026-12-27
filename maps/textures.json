@@ -86,5 +86,6 @@
   "sign_bib": {"size": [384, 72]},
   "sign_janet": {"size": [384, 72]},
   "sign_mesny": {"size": [384, 72]},
+  "sign_boucherot": {"size": [384, 72]},
   "sign_ferrie": {"size": [384, 72]}
 }
