@@ -694,25 +694,99 @@ G.poster = (ctx, w, h, seed) => {
   }
 };
 
-G.machine = (ctx, w, h, seed, top = false) => {
-  ctx.fillStyle = '#b3262d';
-  ctx.fillRect(0, 0, w, h);
-  if (top) {
-    text(ctx, 'BOISSONS · SNACKS', w * 0.5, h * 0.5, h * 0.5, '#fff', { maxWidth: w * 0.92 });
+// Vending machines, front view, drawn on a 480 x 760 canvas: 'drinks' (cans and bottles), 'snacks' (bars and bags), 'coffee'.
+G.vending = (ctx, w, h, seed, kind) => {
+  ctx.save();
+  ctx.scale(w / 480, h / 760);
+  const r = rng(seed);
+  const rr = (x, y, a, b, rad, fill) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(x, y, a, b, rad); ctx.fill(); };
+  const lin = (x0, y0, x1, y1, ...st) => { const g = ctx.createLinearGradient(x0, y0, x1, y1); st.forEach((c, i) => g.addColorStop(i / (st.length - 1), c)); return g; };
+  const round = (x, a, c) => lin(x, 0, x + a, 0, shade(c, 0.5), shade(c, 1.12), shade(c, 0.95), shade(c, 0.42)); // a cylinder lit from the front
+  const shade = (c, k) => { const v = parseInt(c.slice(1), 16); return `rgb(${[v >> 16, (v >> 8) & 255, v & 255].map((q) => Math.min(255, Math.round(q * k))).join(',')})`; };
+  const body = { drinks: '#24466e', snacks: '#34383c', coffee: '#3a2a22' }[kind];
+  ctx.fillStyle = lin(0, 0, 480, 0, shade(body, 0.8), body, shade(body, 0.8)); ctx.fillRect(0, 0, 480, 760);
+  rr(8, 8, 464, 744, 10, shade(body, 1.12)); rr(12, 12, 456, 736, 8, body);
+  // vents and feet at the bottom
+  ctx.fillStyle = '#0d0f11'; for (let i = 0; i < 5; i++) ctx.fillRect(60, 712 + i * 6, 360, 2.5);
+  const keypad = (x, y) => {
+    rr(x, y, 84, 250, 6, '#1b1e21');
+    rr(x + 8, y + 10, 68, 30, 3, '#0c1a14'); ctx.fillStyle = '#6fe0a0'; ctx.font = '600 17px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('CHOIX', x + 42, y + 26);
+    for (let k = 0; k < 12; k++) {
+      const kx = x + 9 + (k % 3) * 23, ky = y + 52 + Math.floor(k / 3) * 23;
+      rr(kx, ky, 20, 19, 3, lin(0, ky, 0, ky + 19, '#d6d8d9', '#9ea2a5'));
+      ctx.fillStyle = '#222'; ctx.font = '600 12px Arial'; ctx.fillText('123456789A0B'[k], kx + 10, ky + 10);
+    }
+    rr(x + 12, y + 156, 60, 12, 2, '#5d6367'); ctx.fillStyle = '#000'; ctx.fillRect(x + 38, y + 158, 4, 8); // coin slot
+    rr(x + 12, y + 178, 60, 18, 2, '#30363a'); ctx.fillStyle = '#5fc27a'; ctx.fillRect(x + 16, y + 186, 52, 3); // card reader
+    rr(x + 18, y + 210, 48, 30, 4, '#000'); rr(x + 20, y + 212, 44, 6, 3, '#6b7074'); // change
+  };
+  if (kind === 'coffee') {
+    rr(30, 36, 420, 250, 8, lin(0, 36, 0, 286, '#1d120d', '#5a3420'));
+    // a cup of coffee
+    ctx.fillStyle = '#e9e2d6'; ctx.beginPath(); ctx.moveTo(150, 130); ctx.lineTo(290, 130); ctx.lineTo(268, 256); ctx.lineTo(172, 256); ctx.fill();
+    ctx.fillStyle = lin(150, 0, 290, 0, 'rgba(0,0,0,0.35)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.3)'); ctx.beginPath(); ctx.moveTo(150, 130); ctx.lineTo(290, 130); ctx.lineTo(268, 256); ctx.lineTo(172, 256); ctx.fill();
+    ctx.fillStyle = '#f6f1e6'; ctx.beginPath(); ctx.ellipse(220, 130, 71, 15, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#7a4a26'; ctx.beginPath(); ctx.ellipse(220, 131, 62, 11, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    for (const x of [190, 220, 250]) { ctx.beginPath(); ctx.moveTo(x, 108); ctx.bezierCurveTo(x - 18, 90, x + 18, 76, x, 54); ctx.stroke(); }
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '600 17px Arial';
+    ['Café court', 'Café long', 'Café crème', 'Cappuccino', 'Chocolat', 'Thé citron', 'Potage', 'Eau chaude'].forEach((t, i) => {
+      const x = 34 + (i % 2) * 152, y = 312 + Math.floor(i / 2) * 44;
+      rr(x, y, 144, 36, 4, '#e4dfd4'); ctx.fillStyle = '#2b211b'; ctx.fillText(t, x + 10, y + 19);
+      ctx.fillStyle = i === 2 ? '#e0a030' : '#7d8b6b'; ctx.beginPath(); ctx.arc(x + 130, y + 18, 5, 0, 7); ctx.fill();
+    });
+    keypad(356, 306);
+    rr(120, 520, 200, 160, 8, '#0b0908'); rr(132, 532, 176, 136, 6, lin(0, 532, 0, 668, '#050403', '#2a211c')); // cup niche
+    rr(206, 532, 28, 22, 3, '#8c9094'); rr(150, 654, 140, 8, 2, '#777b7e');
+    ctx.fillStyle = '#ddd8cc'; ctx.beginPath(); ctx.moveTo(200, 610); ctx.lineTo(240, 610); ctx.lineTo(234, 654); ctx.lineTo(206, 654); ctx.fill();
+    ctx.restore();
     return;
   }
-  ctx.fillStyle = '#1b2430';
-  ctx.fillRect(w * 0.06, h * 0.08, w * 0.6, h * 0.84);
-  const r = rng(seed);
-  const cols = ['#e74c3c', '#f1c40f', '#3498db', '#2ecc71', '#e67e22', '#9b59b6'];
-  for (let j = 0; j < 4; j++) for (let i = 0; i < 6; i++) {
-    ctx.fillStyle = cols[Math.floor(r() * cols.length)];
-    ctx.fillRect(w * (0.09 + i * 0.095), h * (0.13 + j * 0.2), w * 0.06, h * 0.12);
+  const X = 26, Y = 30, W = 322, H = 540, rows = 5, rh = H / rows;
+  rr(X - 6, Y - 6, W + 12, H + 12, 6, '#0a0c0e');
+  ctx.fillStyle = lin(0, Y, 0, Y + H, '#dfe6ea', '#8f9ba3'); ctx.fillRect(X, Y, W, H);
+  const COL = ['#b3282d', '#d77a1f', '#2d6f3c', '#2a5ca8', '#c9a227', '#6a2f6b', '#e4e0d6', '#23262a'];
+  for (let j = 0; j < rows; j++) {
+    const base = Y + (j + 1) * rh - 20;
+    ctx.fillStyle = lin(0, base - rh + 20, 0, base, 'rgba(0,0,0,0.42)', 'rgba(0,0,0,0.04)'); ctx.fillRect(X, base - rh + 20, W, rh - 20);
+    const bottles = kind === 'drinks' && j > 2, n = kind === 'drinks' ? 7 : j < 2 ? 5 : 7, cw = W / n;
+    for (let i = 0; i < n; i++) {
+      const c = COL[Math.floor(r() * COL.length)], c2 = COL[Math.floor(r() * COL.length)], cx = X + (i + 0.5) * cw;
+      if (kind === 'drinks' && !bottles) { // can
+        const a = 34, b = 62, x = cx - a / 2, y = base - b;
+        rr(x, y, a, b, 4, round(x, a, c)); rr(x + 2, y - 3, a - 4, 7, 3, round(x, a, '#c9ced2'));
+        ctx.fillStyle = round(x, a, c === c2 ? '#f0ece2' : c2); ctx.fillRect(x, y + 22, a, 16);
+      } else if (bottles) {
+        const a = 30, x = cx - a / 2, liquid = ['#5b2a14', '#d98a1e', '#9fc6d8', '#a9c26a'][Math.floor(r() * 4)];
+        rr(x, base - 62, a, 62, 5, round(x, a, liquid));
+        ctx.fillStyle = round(x, a, liquid); ctx.beginPath(); ctx.moveTo(x + 1, base - 58); ctx.quadraticCurveTo(cx - 6, base - 70, cx - 5, base - 78); ctx.lineTo(cx + 5, base - 78); ctx.quadraticCurveTo(cx + 6, base - 70, x + a - 1, base - 58); ctx.fill();
+        rr(cx - 6, base - 85, 12, 9, 2, round(cx - 6, 12, c)); ctx.fillStyle = round(x, a, c2); ctx.fillRect(x, base - 44, a, 22);
+      } else if (j < 2) { // bag of crisps
+        const a = 48, b = 72, x = cx - a / 2, y = base - b;
+        ctx.fillStyle = round(x, a, c); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + a, y); ctx.quadraticCurveTo(x + a - 5, y + b / 2, x + a, base); ctx.lineTo(x, base); ctx.quadraticCurveTo(x + 5, y + b / 2, x, y); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.28)'; ctx.fillRect(x + 1, y, a - 2, 4); ctx.fillRect(x + 1, base - 4, a - 2, 4);
+        ctx.fillStyle = '#f1e7c8'; ctx.beginPath(); ctx.ellipse(cx, y + 30, 15, 11, -0.3, 0, 7); ctx.fill();
+        ctx.fillStyle = '#d9a23a'; ctx.beginPath(); ctx.ellipse(cx + 1, y + 50, 13, 7, 0.4, 0, 7); ctx.fill();
+      } else { // bar or biscuits
+        const a = 30, b = 56 + r() * 12, x = cx - a / 2, y = base - b;
+        rr(x, y, a, b, 2, round(x, a, c)); ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillRect(x + 9, y + 10, 12, b - 20);
+        ctx.fillStyle = shade(c2, 0.9); ctx.fillRect(x + 12, y + 14, 6, b - 28);
+      }
+      if (kind === 'snacks') { ctx.strokeStyle = 'rgba(50,55,60,0.9)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, base - 5, cw * 0.36, 0.1, Math.PI - 0.1); ctx.stroke(); } // spring
+    }
+    ctx.fillStyle = lin(0, base, 0, base + 20, '#eceff0', '#9aa1a6'); ctx.fillRect(X, base, W, 18);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(X, base + 18, W, 2);
+    ctx.font = '600 11px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let i = 0; i < n; i++) { rr(X + (i + 0.5) * cw - 14, base + 3, 28, 12, 1, '#fdfdf6'); ctx.fillStyle = '#222'; ctx.fillText(`${'ABCDE'[j]}${i + 1}`, X + (i + 0.5) * cw, base + 9.5); }
   }
-  ctx.fillStyle = '#d9d9d9';
-  ctx.fillRect(w * 0.72, h * 0.15, w * 0.2, h * 0.3);
-  ctx.fillStyle = '#222';
-  ctx.fillRect(w * 0.72, h * 0.6, w * 0.2, h * 0.12);
+  // reflections on the glass
+  ctx.save(); ctx.beginPath(); ctx.rect(X, Y, W, H); ctx.clip(); ctx.fillStyle = 'rgba(255,255,255,0.09)';
+  for (const [a, b] of [[40, 70], [150, 24]]) { ctx.beginPath(); ctx.moveTo(X + a + 130, Y); ctx.lineTo(X + a + 130 + b, Y); ctx.lineTo(X + a - 90 + b, Y + H); ctx.lineTo(X + a - 90, Y + H); ctx.fill(); }
+  ctx.restore();
+  keypad(368, 150);
+  rr(X, 606, W, 84, 6, '#0a0c0e'); rr(X + 10, 616, W - 20, 64, 4, lin(0, 616, 0, 680, '#3c4348', '#15181a')); // flap
+  ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.font = '600 18px Arial'; ctx.textAlign = 'center'; ctx.fillText('POUSSEZ', X + W / 2, 650);
+  ctx.restore();
 };
 
 // ------------------------------------------------------------------ name -> generator
@@ -781,8 +855,9 @@ const MAP = {
   horloge: (c, w, h) => G.signClock(c, w, h),
   pano: (c, w, h) => G.signPano(c, w, h),
   momunsch: (c, w, h, s) => G.poster(c, w, h, s),
-  machine: (c, w, h, s) => G.machine(c, w, h, s, false),
-  hautmachine: (c, w, h, s) => G.machine(c, w, h, s, true),
+  vend_drinks: (c, w, h, s) => G.vending(c, w, h, s, 'drinks'),
+  vend_snacks: (c, w, h, s) => G.vending(c, w, h, s, 'snacks'),
+  vend_coffee: (c, w, h, s) => G.vending(c, w, h, s, 'coffee'),
 };
 
 // Strip GoldSrc prefixes: animation (+0, +a), random tiling (-0), transparency ({), light (~), water (!)
