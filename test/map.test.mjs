@@ -80,6 +80,12 @@ test('the library and the Janet theatre are open, from the blue hall and from th
   near(stroll(...fromGallery.toReversed()), 237);
 });
 
+test('behind the counter of the pizza stand, through the gap on its right', () => {
+  const way = [[49, -1300, 274], [17, -1150, 274], [17, -1040, 274], [-60, -920, 274], [-250, -920, 274]];
+  near(stroll(...way), 237);
+  near(stroll(...way.toReversed()), 237);
+});
+
 test('sliding along a wall never catches on the joint between two brushes', () => {
   const box = (x0, x1) => [1, 0, 0, x1, -1, 0, 0, -x0, 0, 1, 0, 0, 0, -1, 0, 32, 0, 0, 1, 100, 0, 0, -1, 0]; // wall behind y = 0
   const wall = new World({

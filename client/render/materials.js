@@ -54,6 +54,7 @@ Object.assign(PHOTO, {
 
 // Library, the hall before it and the Janet lecture theatre.
 Object.assign(PHOTO, {
+  inox: { id: 'Metal032', size: 64, tint: [1, 1, 1], normal: 0.4, spec: 1 },
   bib_panel: { id: 'creamPanel', size: 96, tint: [1, 1, 1], normal: 1, spec: 0.3, ...PLINTH },
   bib_yellow: { id: 'PaintedPlaster017', size: 128, tint: [0.98, 0.72, 0.16], normal: 0.2, spec: 0.15 },
   bib_table: { id: 'PaintedPlaster017', size: 128, tint: [0.98, 0.9, 0.74], normal: 0.05, spec: 0.5 },
