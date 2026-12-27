@@ -9,7 +9,7 @@ import WebSocket from 'ws';
 import { BTN } from '../shared/constants.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 3000 + Math.floor(Math.random() * 2000) + 2000;
+const PORT = 7000 + Math.floor(Math.random() * 2000); // fetch refuses some ports between 5000 and 6999
 
 function startServer() {
   const proc = spawn(process.execPath, [path.join(ROOT, 'server/index.js')], { env: { ...process.env, PORT: String(PORT), NODE_ENV: 'production' }, stdio: ['ignore', 'pipe', 'pipe'] });
