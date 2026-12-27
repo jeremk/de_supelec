@@ -64,9 +64,9 @@ Node ≥ 20. Le port se règle avec `PORT`. En production, mettre `NODE_ENV=prod
 ## Crédits et licences
 
 - Map **de_supelec** : map CS 1.6 de 2013, fournie par le propriétaire du dépôt. Les textures WAD d'origine (dont `supelec.wad`) ne sont pas disponibles : les panneaux (Cafet', RU, logo…) sont redessinés en procédural.
-- Matériaux du campus (`client/render/campus.js` : sol en pierre, plafond à lames, panneaux rouges, bois, sol du gymnase) : redessinés en procédural, avec le « Lipdub Supélec 2010 » comme référence visuelle. Aucune image de la vidéo n’est utilisée.
+- Matériaux du campus (`client/render/campus.js` : sol en pierre, plafond à lames, panneaux de couleur, bois, sols) et fresque du hall : redessinés en procédural, avec le « Lipdub Supélec 2010 » et le clip « Computer Camp Love » de Datarock comme références visuelles. Aucune image de ces vidéos n’est utilisée.
 - Textures photo, **CC0 1.0** :
-  - [ambientCG](https://ambientcg.com) : PaintedPlaster017, Tiles043, OfficeCeiling005, Carpet012, WoodFloor051, Concrete034, Metal032 ;
+  - [ambientCG](https://ambientcg.com) : PaintedPlaster017, Tiles043, OfficeCeiling005, WoodFloor051, Concrete034, Metal032 ;
   - [Poly Haven](https://polyhaven.com) : brick_wall_001, corrugated_iron, metal_plate, plywood, dirty_carpet, et le ciel `kloofendal_48d_partly_cloudy_puresky`.
 - Personnage : « Animated Base Character » de [Quaternius](https://quaternius.com), via [poly.pizza](https://poly.pizza/m/cwYvO5UauX), **CC-BY 3.0** (attribution : Quaternius). Il est recoloré par équipe et équipé d'un gilet et d'un casque.
 - Armes : modèles de [Quaternius](https://quaternius.com) via poly.pizza, **CC0 1.0** (fusils d'assaut, fusil de précision, mitraillette, pistolets, couteau).

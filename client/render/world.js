@@ -3,8 +3,8 @@
 
 import * as THREE from '/vendor/three.module.js';
 import { computeLightmapLayout } from '/shared/bsp.js';
-import { generateTexture, isNoDraw, isSky, baseTextureName, drawSupelecLogo, LOGO_ASPECT } from './textures.js';
-import { surfaceFor, photoMaterial, FLOOR_Z, STOREY } from './materials.js';
+import { generateTexture, isNoDraw, isSky, baseTextureName, drawSupelecLogo, drawMural, LOGO_ASPECT } from './textures.js';
+import { surfaceFor, photoMaterial, FLOOR_Z, STOREY, GYM } from './materials.js';
 
 // Quake (x fwd, y left, z up) -> three (x, y up, z = -y)
 export function q2t(v, out = new THREE.Vector3()) { return out.set(v[0], v[2], -v[1]); }
@@ -19,6 +19,11 @@ const WALL_LOGOS = [
   { at: [-147, -1098, 325], n: [0, -1], w: 100 }, // hall, counter-terrorist side
   { at: [-1290, -1055, 325], n: [0, 1], w: 100 }, // room next to it
 ];
+
+// Wall panel of the hall that carried the mural (the map's own dark panel): x range, plane y, z range.
+const MURAL = { x: [64, 439], y: -1098, z: [237, 378] };
+// Room with the blue walls: one continuous neon frame hangs over it. x0, y0, x1, y1, height.
+const NEON_FRAME = [-1331, 634, -875, 1148, 386];
 
 const VERT = /* glsl */`
 attribute vec2 lmuv;
@@ -61,8 +66,6 @@ uniform float minLight;
 uniform float exposure;
 uniform vec2 band;
 uniform vec3 bandColor;
-uniform vec4 border;
-uniform vec3 borderColor;
 varying vec2 vUv;
 varying vec2 vLm;
 varying vec3 vN;
@@ -76,10 +79,9 @@ void main() {
   vec3 albedo = t.rgb * tint;
   float relief = 1.0;
   if (band.y > band.x) { // painted strip at a given height of each storey
-    float h = mod(vWorld.y - FLOOR_Z, STOREY);
+    float h = mod(vWorld.y - FLOOR_Z + 2.0, STOREY) - 2.0; // some floors are a unit lower
     if (h > band.x && h < band.y) { albedo = bandColor; relief = 0.0; }
   }
-  if (border.z > border.x && (any(lessThan(vWorld.xz, border.xy)) || any(greaterThan(vWorld.xz, border.zw)))) albedo = borderColor;
   // Lift the shadows (these lightmaps were baked for a brighter, gamma-space renderer) and warm the light a little.
   vec3 lm = (pow(texture2D(lightmap, vLm).rgb, vec3(0.62)) + 0.03) * vec3(1.04, 1.0, 0.92) * exposure;
   lm = max(lm, vec3(minLight));
@@ -199,7 +201,7 @@ export class WorldRenderer {
   }
 
   texture(mi, photo) {
-    const key = mi + (photo ? photo.id : '');
+    const key = mi + (photo ? photo.key || photo.id : '');
     let t = this.textures.get(key);
     if (t) return t;
     const mt = this.bsp.textures[mi];
@@ -250,8 +252,6 @@ export class WorldRenderer {
       exposure: this.lightUniforms.exposure,
       band: { value: new THREE.Vector2(...(ph?.band ?? [0, 0])) },
       bandColor: { value: new THREE.Vector3(...(ph?.bandColor ?? [0, 0, 0])) },
-      border: { value: new THREE.Vector4(...(ph?.border ?? [0, 0, 0, 0])) },
-      borderColor: { value: new THREE.Vector3(...(ph?.borderColor ?? [0, 0, 0])) },
     };
     const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG });
     if (mode === 'alphatest' || texInfo.transparent) {
@@ -322,7 +322,7 @@ export class WorldRenderer {
       let top = -Infinity;
       for (let k = 0; k < verts.length; k++) { const p = V(k); centre[0] += p[0] / verts.length; centre[1] += p[1] / verts.length; top = Math.max(top, p[2]); }
       const photo = surfaceFor(baseTextureName(name), centre, top);
-      const key = ti.miptex + (photo ? photo.id : '');
+      const key = ti.miptex + (photo ? photo.key || photo.id : '');
       let batch = batches.get(key);
       if (!batch) { batch = { mi: ti.miptex, photo, pos: [], uv: [], lm: [], idx: [], nrm: [], ts: [], tt: [] }; batches.set(key, batch); }
       const base = batch.pos.length / 3;
@@ -405,6 +405,8 @@ export class WorldRenderer {
     }
     this.addCeilingLights();
     this.addWallLogos();
+    this.addMural();
+    this.addCourtLines();
   }
 
   // The map lights its corridors with point lights but has no visible fixtures: hang a fluorescent
@@ -413,6 +415,7 @@ export class WorldRenderer {
     const ray = new THREE.Raycaster();
     const up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3();
     const spots = [];
+    const [fx0, fy0, fx1, fy1, fz] = NEON_FRAME;
     this.group.updateMatrixWorld(true);
     const ceilings = this.group.children[0].children.filter((m) => m.userData.ceiling);
     for (const e of this.bsp.entities) {
@@ -420,11 +423,18 @@ export class WorldRenderer {
       const o = typeof e.origin === 'string' ? e.origin.split(' ').map(Number) : e.origin;
       ray.set(q2t(o, at), up);
       ray.far = 90;
+      if (o[0] >= fx0 && o[0] <= fx1 && o[1] > fy0 - 20 && o[1] < fy1 + 20) continue; // lit by the neon frame
       const hit = ray.intersectObjects(ceilings, false)[0];
       if (hit) spots.push(hit.point);
     }
+    const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.05, 1.75) });
+    for (const [x, y, w, d] of [[(fx0 + fx1) / 2, fy0, fx1 - fx0 + 6, 6], [(fx0 + fx1) / 2, fy1, fx1 - fx0 + 6, 6], [fx0, (fy0 + fy1) / 2, 6, fy1 - fy0 - 6], [fx1, (fy0 + fy1) / 2, 6, fy1 - fy0 - 6]]) {
+      const tube = new THREE.Mesh(new THREE.BoxGeometry(w, 3, d), glow);
+      q2t([x, y, fz], tube.position);
+      this.group.add(tube);
+    }
     if (!spots.length) return;
-    const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(96, 2, 7), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.05, 1.75) }), spots.length);
+    const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(96, 2, 7), glow, spots.length);
     const m = new THREE.Matrix4();
     spots.forEach((p, i) => lamps.setMatrixAt(i, m.makeTranslation(p.x, p.y - 0.9, p.z)));
     lamps.computeBoundingSphere();
@@ -446,6 +456,68 @@ export class WorldRenderer {
       mesh.renderOrder = 1;
       this.group.add(mesh);
     }
+  }
+
+  // Painted lines of the gym floor: handball (white, red, yellow), basketball (red), volleyball (blue).
+  addCourtLines() {
+    const cx = 36, cy = (GYM.courtY0 + GYM.courtY1) / 2, M = 48; // units per metre: the gym fits a 40 x 20 m court
+    const pos = [], col = [];
+    const color = new THREE.Color();
+    const quad = (hex, ...p) => { // four corners, in court metres from the centre
+      color.set(hex).multiplyScalar(0.62);
+      for (const k of [0, 1, 2, 0, 2, 3]) { pos.push(cx + p[k * 2] * M, GYM.floor + 0.2, -(cy + p[k * 2 + 1] * M)); col.push(color.r, color.g, color.b); }
+    };
+    const line = (hex, x0, y0, x1, y1, w = 0.05) => {
+      const l = Math.hypot(x1 - x0, y1 - y0), nx = -(y1 - y0) / l * w / 2, ny = (x1 - x0) / l * w / 2;
+      quad(hex, x0 - nx, y0 - ny, x1 - nx, y1 - ny, x1 + nx, y1 + ny, x0 + nx, y0 + ny);
+    };
+    const rect = (hex, x, y, w) => { line(hex, -x, -y, x, -y, w); line(hex, x, -y, x, y, w); line(hex, x, y, -x, y, w); line(hex, -x, y, -x, -y, w); };
+    const arc = (hex, x, y, r, a0, a1, dashed = false, w = 0.05) => {
+      const n = Math.max(6, Math.round(Math.abs(a1 - a0) * r / (dashed ? 0.3 : 0.35)));
+      for (let i = 0; i < n; i++) {
+        if (dashed && i % 2) continue;
+        const a = a0 + (a1 - a0) * i / n, b = a0 + (a1 - a0) * (i + 1) / n;
+        line(hex, x + Math.cos(a) * r, y + Math.sin(a) * r, x + Math.cos(b) * r, y + Math.sin(b) * r, w);
+      }
+    };
+    const WHITE = '#f2ece6', RED = '#e0432a', BLUE = '#5f6f9c', YELLOW = '#e8a03a', H = Math.PI / 2;
+    rect(WHITE, 10, 20);
+    line(WHITE, -10, 0, 10, 0);
+    rect(WHITE, 9.2, 19.2, 0.04);
+    line(WHITE, 0, -4, 0, 4, 0.08);
+    rect(BLUE, 4.5, 9);
+    line(BLUE, -4.5, 3, 4.5, 3); line(BLUE, -4.5, -3, 4.5, -3);
+    arc(RED, 0, 0, 1.8, 0, Math.PI * 2);
+    for (const s of [-1, 1]) {
+      const g = 20 * s, d = -s; // goal line, direction of the centre
+      line(RED, -1.5, g + 6 * d, 1.5, g + 6 * d); // handball 6 m area
+      arc(RED, -1.5, g, 6, H * d, H * d + H * d); arc(RED, 1.5, g, 6, H * d, 0);
+      for (let x = -1.5; x < 1.5; x += 0.6) line(YELLOW, x, g + 9 * d, x + 0.3, g + 9 * d); // 9 m dashes
+      const e = Math.acos(8.5 / 9); // where the 9 m arcs meet the side lines
+      arc(YELLOW, -1.5, g, 9, H * d, (Math.PI - e) * d, true); arc(YELLOW, 1.5, g, 9, H * d, e * d, true);
+      const b = 14 * s; // basketball end line
+      line(RED, -7.5, b, 7.5, b); line(RED, -7.5, b, -7.5, 0); line(RED, 7.5, b, 7.5, 0);
+      line(RED, -3, b, -1.8, b + 5.8 * d); line(RED, 3, b, 1.8, b + 5.8 * d); line(RED, -1.8, b + 5.8 * d, 1.8, b + 5.8 * d);
+      arc(RED, 0, b + 5.8 * d, 1.8, 0, Math.PI * d);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.group.add(new THREE.Mesh(g, mat));
+  }
+
+  addMural() {
+    const w = MURAL.x[1] - MURAL.x[0], h = MURAL.z[1] - MURAL.z[0];
+    const cv = document.createElement('canvas');
+    cv.width = 1536; cv.height = Math.round(1536 * h / w);
+    drawMural(cv.getContext('2d'), cv.width, cv.height);
+    const map = new THREE.CanvasTexture(cv);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = Math.min(8, this.maxAniso);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map, color: new THREE.Color(0.6, 0.58, 0.53) }));
+    q2t([(MURAL.x[0] + MURAL.x[1]) / 2, MURAL.y - 0.6, (MURAL.z[0] + MURAL.z[1]) / 2], mesh.position); // a plane faces +z, i.e. the map's -y
+    this.group.add(mesh);
   }
 
   setBroken(index, broken) {
