@@ -16,6 +16,7 @@ const hooks = registerHooks({
   },
 });
 const { loadStudio, studioView, studioDropped, studioHeld, hasStudio } = await import('../client/render/studio.js');
+const publicStudio = await import('../client/render/studio.js?public');
 hooks.deregister();
 
 function fixture() {
@@ -115,4 +116,25 @@ test('Studio import validates data, shares palettes and interpolates a mirrored 
   assert.equal(one.geometry, two.geometry);
   assert.equal(one.geometry.boundingBox.min.y, 0);
   assert.equal(studioHeld('ak47').name, 'p_ak47');
+});
+
+test('a remote client loads the shared pack without probing localhost or personal files', async (t) => {
+  globalThis.location = new URL('https://game.example/');
+  t.after(() => { delete globalThis.location; });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(url);
+    const { gunzipSync } = await import('node:zlib');
+    return new Response(gunzipSync(fs.readFileSync(new URL('../models/weapons.bin.gz', import.meta.url))));
+  });
+  await publicStudio.loadStudio();
+  await publicStudio.loadStudio();
+  assert.deepEqual(calls, ['/weapons.bin']);
+  const rig = publicStudio.studioView('ak47');
+  rig.start(false);
+  rig.update(0.1, { reloading: true, progress: 0.4 });
+  assert.equal(rig.last.name, 'reload');
+  assert.ok(rig.mesh.geometry.attributes.position.array.every(Number.isFinite));
+  assert.equal(publicStudio.studioHeld('ak47').name, 'p_ak47');
+  assert.equal(publicStudio.studioDropped('ak47').name, 'w_ak47');
 });

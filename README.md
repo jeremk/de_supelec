@@ -68,18 +68,18 @@ Node ≥ 22.15. Set the port with `PORT`. In production, set `NODE_ENV=productio
 
 GitHub Actions runs `npm test` on pull requests that are ready for review, not on drafts.
 
-### Optional local weapon models
+### Weapon models
 
-You can import a personal Studio v10 library for the local game and armory. Put each weapon in its own folder, such as `ak47/v_ak47.mdl`, `ak47/p_ak47.mdl` and `ak47/w_ak47.mdl`. The Glock uses `glock18`. Use the self-contained files with embedded textures and animation sequences.
+The game and armory load `/weapons.bin` automatically. The server serves the precompressed `models/weapons.bin.gz` from the repository. It includes 29 weapons and items, with hands and animation clips for the first-person view (`v_`), models held by other players (`p_`) and models on the ground (`w_`). Timings follow the game's simulation. The shield uses the game's own model. Built-in artwork remains available if the download fails.
+
+To rebuild the shared pack, use Studio v10 files with embedded textures and animation sequences. Each weapon has its own folder, such as `ak47/v_ak47.mdl`, `ak47/p_ak47.mdl` and `ak47/w_ak47.mdl`. The Glock uses `glock18`.
 
 ```bash
-node tools/import-models.mjs "/path/to/library"
-npm start
+node tools/import-models.mjs "/path/to/library" --public
+npm test
 ```
 
-Open [the AK-47 in first person](http://localhost:3000/client/arsenal.html?arme=ak47&vue=jeu) to check the import. The `v_` files include hands and animation clips. The `p_` files provide the models carried by players and the `w_` files provide the models on the ground. Timings follow the game's simulation. The shield and any missing models use the built-in artwork.
-
-The generated `.local/models.bin` is ignored by Git and served only to direct same-origin browser requests on loopback. Keep your library private. Other clients can join the same game with the built-in artwork. To change packs, rerun the importer and refresh the browser. Move the generated file out of `.local` and refresh to restore the built-in models.
+For a local preview, omit `--public`, start the server with `npm start` and open [the AK-47 in first person](http://localhost:3000/client/arsenal.html?arme=ak47&vue=jeu). The optional `.local/models.bin` override is ignored by Git and served only to direct same-origin browser requests on loopback. Move that file out of `.local` and refresh to use the shared pack again.
 
 ## Architecture
 
@@ -133,7 +133,8 @@ Furniture, belongings and cars are modelled in code in `client/objects/`, one fi
   - [Poly Haven](https://polyhaven.com): corrugated_iron, metal_plate, painted_plaster_wall (`plaster`), asphalt_02 (`asphalt`), gravel_floor (`gravel`), bark_brown_02 (`bark`), forrest_ground_01 (`undergrowth`), and the HDR sky `kloofendal_48d_partly_cloudy_puresky`.
 - Players: eight avatars and the walking, running and standing animations of the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), **MIT**, Copyright (c) 2020 Microsoft (notice in `client/assets/models/players/LICENSE.md`). The files of the game are made from a copy of the library by `node tools/characters/build.mjs <copy>`, which needs ffmpeg.
 - Crouching, jumping and dying animations: "Animated Base Character" by [Quaternius](https://quaternius.com), via [poly.pizza](https://poly.pizza/m/cwYvO5UauX), **CC-BY 3.0** (attribution: Quaternius), carried over to the skeleton of the avatars.
-- Weapons: models by [Quaternius](https://quaternius.com) via poly.pizza, **CC0 1.0** (assault rifles, sniper rifle, submachine gun, pistols, knife).
+- Weapon models, hands, textures and animations from the supplied Counter-Strike 1.6 Studio v10 library (Valve).
+- Fallback weapons: models by [Quaternius](https://quaternius.com) via poly.pizza, **CC0 1.0** (assault rifles, sniper rifle, submachine gun, pistols, knife).
 - Sounds, **CC0 1.0**, all from [OpenGameArt](https://opengameart.org): gunshots from "The Free Firearm Sound Library" (bart), reloads (SpringySpringo, zer0_sol, BMacZero), footsteps (qubodup, "Fantozzi's Footsteps"), glass (TinyWorlds), explosion (TinyWorlds), knife (remaxim). The other sounds are synthesized.
 - [three.js](https://threejs.org) (MIT), [ws](https://github.com/websockets/ws) (MIT).
 - The Supélec logo, redrawn, belongs to its owner (now CentraleSupélec); it is only used as decoration.

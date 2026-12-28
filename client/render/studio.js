@@ -1,4 +1,4 @@
-// Locally imported Studio v10 models. All vertex data and clips are decoded
+// Imported Studio v10 models. All vertex data and clips are decoded
 // offline. One active rig updates two small buffers, also used for shadows.
 import * as T from '/vendor/three.module.js';
 import { stripReflection } from './view-light.js';
@@ -11,27 +11,35 @@ const rigs = new Map(),
 export function hasStudio(id, kind = 'v') {
   return !!library?.models[id]?.[kind];
 }
+function decodePack(buffer) {
+  const base = new DataView(buffer).getUint32(0, true);
+  const pack = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, base - 4)));
+  if (pack.version !== 1) throw Error('Unknown model version');
+  const read = (Type, [offset, length]) => new Type(buffer, base + offset, length);
+  for (const entry of Object.values(pack.models))
+    for (const model of Object.values(entry)) {
+      for (const field of ['positions', 'normals', 'uv']) model[field] = read(Float32Array, model[field]);
+      model.joints = read(Uint8Array, model.joints);
+      model.indices = read(Uint16Array, model.indices);
+      for (const clip of model.clips) clip.track = read(Float32Array, clip.track);
+    }
+  for (const texture of pack.textures) texture.pixels = read(Uint8Array, texture.pixels);
+  return pack;
+}
+
 export async function loadStudio() {
-  if (library || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return;
-  try {
-    const response = await fetch('/local-models.bin');
-    if (!response.ok || response.status === 204) return;
-    const buffer = await response.arrayBuffer();
-    const base = new DataView(buffer).getUint32(0, true);
-    const pack = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, base - 4)));
-    if (pack.version !== 1) throw Error('Unknown local model version');
-    const read = (Type, [offset, length]) => new Type(buffer, base + offset, length);
-    for (const entry of Object.values(pack.models))
-      for (const model of Object.values(entry)) {
-        for (const field of ['positions', 'normals', 'uv']) model[field] = read(Float32Array, model[field]);
-        model.joints = read(Uint8Array, model.joints);
-        model.indices = read(Uint16Array, model.indices);
-        for (const clip of model.clips) clip.track = read(Float32Array, clip.track);
-      }
-    for (const texture of pack.textures) texture.pixels = read(Uint8Array, texture.pixels);
-    library = pack;
-  } catch (err) {
-    console.warn('Pack de modèles indisponible', err);
+  if (library) return;
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  for (const url of local ? ['/local-models.bin', '/weapons.bin'] : ['/weapons.bin']) {
+    try {
+      const response = await fetch(url);
+      if (response.status === 204) continue;
+      if (!response.ok) throw Error('HTTP ' + response.status);
+      library = decodePack(await response.arrayBuffer());
+      return;
+    } catch (err) {
+      console.warn('Pack de modèles indisponible', url, err);
+    }
   }
 }
 

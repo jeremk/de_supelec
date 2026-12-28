@@ -202,6 +202,28 @@ function raw(text) {
   });
 }
 
+test('the shared weapon library is available through the production proxy with gzip and cache validation', async () => {
+  const srv = await startServer();
+  try {
+    const url = `http://localhost:${PORT}/weapons.bin`;
+    const headers = { 'x-forwarded-for': '192.0.2.1', 'accept-encoding': 'gzip' };
+    const res = await fetch(url, { headers });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-encoding'), 'gzip');
+    const data = Buffer.from(await res.arrayBuffer());
+    assert.ok(JSON.parse(data.toString('utf8', 4, data.readUInt32LE(0))).models.ak47.v);
+    const plain = await fetch(url, { headers: { 'accept-encoding': 'identity' } });
+    assert.equal(plain.status, 200);
+    assert.equal(plain.headers.get('content-encoding'), null);
+    assert.ok(data.equals(Buffer.from(await plain.arrayBuffer())));
+    const etag = res.headers.get('etag');
+    assert.ok(etag);
+    assert.equal((await fetch(url, { headers: { ...headers, 'if-none-match': etag } })).status, 304);
+  } finally {
+    srv.proc.kill();
+  }
+});
+
 test('personal weapon packs stay outside static files and require a same-origin local browser', async () => {
   const srv = await startServer();
   try {

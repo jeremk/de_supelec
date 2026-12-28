@@ -26,6 +26,7 @@ const maps = Object.fromEntries(Object.entries(MAPS).map(([id, { file }]) => [id
 
 const STATIC = {
   '/': 'client/index.html',
+  '/weapons.bin': 'models/weapons.bin.gz',
   '/vendor/three.module.js': 'node_modules/three/build/three.module.min.js',
   ...Object.fromEntries(Object.values(MAPS).map(({ file }) => [`/maps/${file}.dsm`, `maps/${file}.dsm`])),
 };
@@ -69,9 +70,15 @@ function loadFile(full) {
   if (full.startsWith(JSM_ROOT)) {
     raw = Buffer.from(raw.toString('utf8').replace(/from\s*(['"])three\1/g, "from '/vendor/three.module.js'"));
   }
-  const gz = NO_GZIP.has(path.extname(full)) ? null : zlib.gzipSync(raw, { level: 9 });
+  // Large model packs are compressed at import time, outside the server's game loop.
+  const ext = path.extname(full);
+  let gz = null;
+  if (ext === '.gz') {
+    gz = raw;
+    raw = zlib.gunzipSync(gz);
+  } else if (!NO_GZIP.has(ext)) gz = zlib.gzipSync(raw, { level: 9 });
   const etag = '"' + crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16) + '"';
-  entry = { raw, gz, etag, mtime: stat.mtimeMs, type: TYPES[path.extname(full)] || 'application/octet-stream' };
+  entry = { raw, gz, etag, mtime: stat.mtimeMs, type: TYPES[ext] || 'application/octet-stream' };
   cache.set(full, entry);
   return entry;
 }

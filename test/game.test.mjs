@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseMap, FACE_INTS } from '../shared/mapdata.js';
@@ -846,4 +847,26 @@ test('landing lowers the camera for a moment, more after a high fall', () => {
   assert.equal(depth(100), 0);
   assert.ok(depth(270) > 1.5 && depth(270) < 3);
   assert.ok(depth(1000) > depth(270) && depth(1000) <= 6);
+});
+
+test('the published weapon library covers the playable inventory, including hands and action sequences', () => {
+  const data = gunzipSync(fs.readFileSync(path.join(ROOT, 'models/weapons.bin.gz')));
+  const pack = JSON.parse(data.toString('utf8', 4, data.readUInt32LE(0)));
+  assert.equal(pack.version, 1);
+  for (const [id, def] of Object.entries(WEAPONS)) {
+    if (id === 'shield') continue; // the custom shield is paired with the current sidearm
+    const model = pack.models[id];
+    for (const kind of ['v', 'p', 'w']) assert.ok(model?.[kind]?.indices[1] > 0, kind + '_' + id);
+    const { groups, clips } = model.v;
+    for (const texture of ['view_glove.bmp', 'view_skin.bmp', 'view_finger.bmp']) {
+      assert.ok(groups.some(g => g.name === texture && pack.textures[g.texture]), id + ' ' + texture);
+    }
+    const names = clips.map(c => c.name);
+    const actions = id === 'c4' ? ['pressbutton'] : id === 'knife' ? ['stab', 'midslash']
+      : def.kind === 'grenade' ? ['pullpin', 'throw']
+      : def.kind === 'shotgun' ? ['shoot', 'start_reload', 'insert', 'after_reload']
+      : ['shoot', 'reload'];
+    if (def.silencer) actions.push('add_silencer', 'detach_silencer');
+    for (const action of actions) assert.ok(names.some(name => name.startsWith(action)), id + ' ' + action);
+  }
 });

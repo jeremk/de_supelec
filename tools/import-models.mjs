@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { Euler, Quaternion } from 'three';
 import { WEAPON_IDS } from '../shared/constants.js';
 
@@ -211,12 +212,16 @@ export function buildPack(directory) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const root = fileURLToPath(new URL('../.local/', import.meta.url));
-  if (!process.argv[2]) throw Error('Usage: node tools/import-models.mjs <directory>');
+  const publish = process.argv[3] === '--public';
+  if (!process.argv[2] || process.argv.length !== (publish ? 4 : 3)) {
+    throw Error('Usage: node tools/import-models.mjs <directory> [--public]');
+  }
   const pack = buildPack(process.argv[2]);
+  const root = fileURLToPath(new URL(publish ? '../models/' : '../.local/', import.meta.url));
   fs.mkdirSync(root, { recursive: true });
-  const dest = path.join(root, 'models.bin');
-  fs.writeFileSync(dest + '.tmp', pack.buffer);
+  const dest = path.join(root, publish ? 'weapons.bin.gz' : 'models.bin');
+  const output = publish ? gzipSync(pack.buffer, { level: 9 }) : pack.buffer;
+  fs.writeFileSync(dest + '.tmp', output);
   fs.renameSync(dest + '.tmp', dest);
-  console.log(pack.models, 'models,', pack.textures, 'textures,', pack.buffer.length, 'bytes');
+  console.log(pack.models, 'models,', pack.textures, 'textures,', output.length, 'bytes in', dest);
 }
