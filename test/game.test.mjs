@@ -272,6 +272,68 @@ test('bomb explodes when not defused and terrorists win', () => {
   assert.equal(room.score[TEAM.T], 1);
 });
 
+test('cafeteria: USE works on either side of the door, never traps a player and resets each round', () => {
+  const { room, a, b } = liveRoom();
+  const hall = [495, -628, 274], kitchen = [395, -628, 274];
+  const blocked = () => room.world.playerTrace(hall, kitchen, 0).fraction < 1;
+  const use = (p, yaw) => cmd(room, p, { buttons: BTN.USE, yaw });
+  a.sim.origin = hall.slice();
+  assert.ok(blocked());
+  use(a, 0); steps(room, 50); // looking away
+  assert.ok(blocked());
+  cmd(room, a);
+  use(a, 180); steps(room, 50);
+  assert.ok(!blocked());
+  use(a, 180); steps(room, 50); // held, not a second press
+  assert.ok(!blocked());
+  b.sim.origin = kitchen.slice();
+  use(b, 0);
+  steps(room, 8);
+  a.sim.origin = [446, -628, 274]; // someone enters as the door slides shut
+  steps(room, 50);
+  assert.ok(!blocked());
+  a.sim.origin = hall.slice();
+  cmd(room, b); use(b, 0); steps(room, 50);
+  assert.ok(blocked());
+  cmd(room, b); use(b, 0); steps(room, 50);
+  assert.ok(!blocked());
+  room.startRound();
+  assert.ok(blocked());
+});
+
+test('cafeteria: each machine pours once per press, within reach, with state shared by both teams', () => {
+  const { room, a, b } = liveRoom();
+  const serve = (p) => cmd(room, p, { buttons: BTN.USE, yaw: 270, pitch: 16 });
+  a.sim.origin = [122, -425, 274];
+  serve(a);
+  assert.equal(room.cafe.state.espresso, undefined);
+  cmd(room, a); a.sim.origin = [122, -508, 274];
+  b.sim.origin = [292, -508, 274];
+  serve(a); serve(b);
+  const started = room.time;
+  for (const p of [a, b]) {
+    room.sendSnapshots();
+    const snap = p.ws.msgs.map(m => JSON.parse(m)).findLast(m => m.ws);
+    assert.equal(snap.ws.cafe.espresso, started);
+    assert.equal(snap.ws.cafe.filter, started);
+  }
+  steps(room, 16); cmd(room, a); serve(a); // already pouring
+  steps(room, 320); serve(a); // still held
+  assert.equal(room.cafe.state.espresso, started);
+  cmd(room, a); serve(a);
+  assert.equal(room.cafe.state.espresso, room.time);
+  room.startRound();
+  assert.deepEqual(room.cafe.state, {});
+});
+
+test('a ray grazing the top of a bank hits its slope, not the hidden vertical joint', () => {
+  const world = new World(map);
+  // At y = -775 this ray is just above z = 60. The slope drops 118 over 150.
+  const hit = world.traceLine([-7584, -816, 125.43125], [-7734.752, -734.0625, -5.309]);
+  assert.ok(hit.fraction < 1);
+  assert.ok(hit.normal[2] > 0.75 && hit.normal[1] > 0.6, hit.normal.join(','));
+});
+
 test('shooting a window breaks it and the bullet continues', () => {
   const { room, a } = liveRoom();
   const glass = room.world.brushEnts.find((e) => e.breakable);

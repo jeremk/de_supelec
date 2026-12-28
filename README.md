@@ -18,7 +18,8 @@ The game's interface is in French; its labels are quoted below as they appear on
 | WASD / ZQSD | move (physical keys are used, whatever the keyboard layout) |
 | Space / Ctrl or C / Shift | jump / crouch / walk (silent) |
 | Left click / right click | shoot / sniper scope, rifle zoom, USP and M4A1 silencer, Glock and FAMAS burst modes, heavy knife attack |
-| R / G / E | reload / drop the weapon / defuse |
+| R / G | reload / drop the weapon |
+| E | hold to defuse, or tap while facing the cafeteria side door or a coffee machine to use it |
 | 1-5, wheel, Q/A | switch weapon, previous weapon |
 | B / M / Tab | buy / team / scores |
 | N | large plan: you, your teammates and the sites (the small one, top left, is always there) |

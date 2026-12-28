@@ -45,6 +45,13 @@ class BrushSet {
     tr.allsolid = false;
     if (this.root) this.visit(this.root, start, end, ext, tr);
     if (tr.startsolid) tr.fraction = 0;
+    // For rays, compare the actual intersections before backing off. Applying
+    // the tolerance per plane can select a hidden edge where two brushes meet.
+    if (!ext && tr.fraction > 0 && tr.fraction < 1) {
+      const n = tr.normal;
+      const approach = n[0] * (start[0] - end[0]) + n[1] * (start[1] - end[1]) + n[2] * (start[2] - end[2]);
+      tr.fraction = Math.max(0, tr.fraction - DIST_EPSILON / approach);
+    }
     if (tr.fraction < 1) for (let k = 0; k < 3; k++) tr.endpos[k] = start[k] + tr.fraction * (end[k] - start[k]);
     return tr;
   }
@@ -70,6 +77,7 @@ class BrushSet {
     const first = B[i * 4], contents = B[i * 4 + 3];
     if (contents === CONTENTS.CLIP && !ext) return;
     const n = ext ? B[i * 4 + 1] : B[i * 4 + 2];
+    const epsilon = ext ? DIST_EPSILON : 0;
     let enter = -1, leave = 1, startOut = false, endOut = false, hit = -1;
     for (let j = 0; j < n; j++) {
       const o = (first + j) * 4, nx = P[o], ny = P[o + 1], nz = P[o + 2];
@@ -81,9 +89,9 @@ class BrushSet {
       if (d1 >= 0 && d2 >= 0) return; // stays outside this side
       if (d1 < 0 && d2 < 0) continue;
       if (d1 > d2) {
-        const f = (d1 - DIST_EPSILON) / (d1 - d2);
+        const f = (d1 - epsilon) / (d1 - d2);
         if (f > enter) { enter = f; hit = o; }
-      } else leave = Math.min(leave, (d1 + DIST_EPSILON) / (d1 - d2));
+      } else leave = Math.min(leave, (d1 + epsilon) / (d1 - d2));
     }
     if (!startOut) {
       tr.startsolid = true;

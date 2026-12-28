@@ -1,11 +1,12 @@
 // Catalogue of the objects (/client/objets.html): browse the library, turn each object around, see its variants.
 // The light is that of a neutral studio, not of the game. #kind in the address opens an object.
 import * as THREE from '/vendor/three.module.js';
+import { cafeSheet } from './objects/cafe-print.js';
 import { OrbitControls } from '/vendor/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from '/vendor/jsm/environments/RoomEnvironment.js';
 import { FAMILIES, CATALOG, drawObject } from './objects/index.js';
 import { PALETTE } from './render/details.js';
-import { FURNITURE, photoMaterial, showNextPhoto } from './render/materials.js';
+import { FURNITURE, contactShadow, photoMaterial, showNextPhoto } from './render/materials.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
@@ -37,7 +38,14 @@ function material(name) {
   let m;
   if (name === 'glow') m = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2.7, 2.1) });
   else if (name === 'screen') m = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 0.75, 1.1) });
-  else if (name === 'palette') {
+  else if (name === 'contact') m = contactShadow();
+  else if (name === 'cafe') {
+    const map = new THREE.CanvasTexture(cafeSheet());
+    map.colorSpace = THREE.SRGBColorSpace;
+    m = new THREE.MeshStandardMaterial({ map, roughness: 0.8 });
+  } else if (name === 'coolerGlass') {
+    m = new THREE.MeshStandardMaterial({ color: 0xc3e6ee, transparent: true, opacity: 0.15, roughness: 0.08, depthWrite: false });
+  } else if (name === 'palette') {
     const row = (f, srgb) => { const t = new THREE.DataTexture(Uint8Array.from(PALETTE.flatMap(f)), PALETTE.length, 1); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
     const mr = row(([, rough, metal]) => [0, rough * 255, metal * 255, 255]);
     m = new THREE.MeshStandardMaterial({ map: row(([c]) => [...c, 255], true), roughnessMap: mr, metalnessMap: mr, metalness: 1 });

@@ -3,6 +3,7 @@
 import * as THREE from '/vendor/three.module.js';
 import { parseMap } from '/shared/mapdata.js';
 import { MAPS, DEFAULT_MAP } from '/shared/maps.js';
+import { Cafeteria } from '/shared/cafeteria.js';
 import { World } from '/shared/collision.js';
 import {
   TICK_DT, TICK_MS, INTERP_MS, BTN, TEAM, WEAPONS, WEAPON_IDS, EQUIPMENT_FLAGS, RULES, AWP_ZOOM, FOV_DEFAULT, PLAYER_MINS, VIEW_DUCK,
@@ -237,6 +238,7 @@ async function loadMap(id, show) {
   S.broken.clear();
   S.map = parseMap(buf);
   S.world = new World(S.map);
+  S.cafe = new Cafeteria(S.world);
   radar.setMap(S.map, S.world.bombTargets, id);
   S.glass = glassPanes(S.world);
   await new Promise((r) => setTimeout(r, 0));
@@ -541,6 +543,7 @@ function closeMenus() {
 
 const keys = new Set();
 let mouseButtons = 0;
+let useTap = false;
 let mouseClicks = 0; // buttons pressed since the last command: a click shorter than a tick or a frame still counts
 
 // Pointer lock is preferred. Embedded browsers (iframes, app panes) may refuse it: we then fall
@@ -579,6 +582,7 @@ function unlockPointer() {
   renderer.domElement.style.cursor = '';
   clearTimeout(S.lockTimer);
   S.lockPending = false;
+  useTap = false;
   touch.reset();
   if (document.pointerLockElement) document.exitPointerLock();
   updateClickToPlay();
@@ -683,6 +687,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.repeat) return;
   switch (e.code) {
+    case 'KeyE': useTap = true; break;
     case 'Digit1': S.slotReq = 1; break;
     case 'Digit2': S.slotReq = 2; break;
     case 'Digit3': S.slotReq = 3; break;
@@ -707,7 +712,7 @@ document.addEventListener('keyup', (e) => {
   keys.delete(e.code);
   if (e.code === 'Tab') $('scoreboard').classList.add('hidden');
 });
-window.addEventListener('blur', () => { keys.clear(); mouseButtons = 0; mouseClicks = 0; touch.reset(); });
+window.addEventListener('blur', () => { keys.clear(); useTap = false; mouseButtons = 0; mouseClicks = 0; touch.reset(); });
 
 // ------------------------------------------------------------------ touch input
 
@@ -720,6 +725,7 @@ const touch = new TouchControls({
   },
   onPress(name) {
     switch (name) {
+      case 'action': if (S.pred && useLabels[availableAction(S.pred)]) useTap = true; break;
       case 'menu': pauseGame(); break;
       case 'buy': openBuyMenu(); break;
       case 'auto': setAutoFire(!settings.autoFire); saveSettings(); break;
@@ -829,10 +835,13 @@ function updateAimAssist(dt) {
   if (touch.engaged && !st.zoom) turnView(a.dyaw, a.dpitch);
 }
 
+const useLabels = { open: 'Ouvrir la porte', close: 'Fermer la porte', espresso: 'Servir un expresso', filter: 'Servir un café' };
+
 // What the contextual button does here, if anything.
 function availableAction(st) {
   const g = S.game;
-  if (!g || g.ph !== 'live' || st.onground === -1) return null;
+  if (!g || (g.ph !== 'live' && g.ph !== 'warmup')) return null;
+  if (g.ph === 'warmup' || st.onground === -1) return S.cafe.action(st, S, serverNow());
   if (S.team === T && st.slots[5] && S.world.inBombTarget(st.origin)) return 'plant';
   if (S.team === CT && g.b.s === 'planted') {
     // within reach once crouched, which the button takes care of
@@ -840,7 +849,7 @@ function availableAction(st) {
     const eye = feet - PLAYER_MINS[1][2] + VIEW_DUCK;
     if (Math.hypot(g.b.p[0] - st.origin[0], g.b.p[1] - st.origin[1], g.b.p[2] - eye) < RULES.defuseRange - 2) return 'defuse';
   }
-  return null;
+  return S.cafe.action(st, S, serverNow());
 }
 
 // Buttons for the next command, from the fingers and the helpers.
@@ -857,6 +866,7 @@ function touchButtons() {
     }
     S.action = null;
   } else if (!S.action) S.action = availableAction(st);
+  if (useLabels[S.action]) return b | BTN.USE;
   if (S.action === 'plant') {
     if (st.weapon === 'c4') return b | BTN.ATTACK;
     if (st.slots[5]) S.slotReq = 5;
@@ -895,7 +905,7 @@ function updateTouchHud() {
   touch.show('buy', !!st && canBuyHere(st));
   const action = st && (S.action || availableAction(st));
   touch.show('action', !!action);
-  if (action) touch.el.action.textContent = action === 'plant' ? 'Poser la bombe' : 'Désamorcer';
+  if (action) touch.el.action.textContent = useLabels[action] || (action === 'plant' ? 'Poser la bombe' : 'Désamorcer');
   if (!st) return;
   const alt = hasShield(st) && st.weapon !== 'c4' ? 'i-shield' : ALT_ICON[st.weapon];
   touch.show('alt', !!alt);
@@ -954,6 +964,8 @@ window.addEventListener('beforeunload', (e) => {
 });
 
 function currentButtons() {
+  const tapped = useTap;
+  useTap = false;
   if (S.chatOpen || (anyMenuOpen() && !S.buyOpen)) return 0;
   let b = 0;
   if (keys.has('KeyW')) b |= BTN.FORWARD;
@@ -963,7 +975,7 @@ function currentButtons() {
   if (keys.has('Space')) b |= BTN.JUMP;
   if (keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('KeyC')) b |= BTN.DUCK;
   if (keys.has('ShiftLeft') || keys.has('ShiftRight')) b |= BTN.WALK;
-  if (keys.has('KeyE')) b |= BTN.USE;
+  if (tapped || keys.has('KeyE')) b |= BTN.USE;
   if (keys.has('KeyR')) b |= BTN.RELOAD;
   if (keys.has('KeyG')) b |= BTN.DROP;
   if (inGame()) {
@@ -1134,6 +1146,15 @@ function reconcile(me, ack) {
 }
 
 function applyWorldState(ws) {
+  const cafe = S.cafe, next = ws.cafe || {}, now = serverNow();
+  for (const { id, min, max } of cafe.targets) {
+    const key = id === 'door' ? 'slide' : id;
+    if (next[key] !== cafe.state[key] && now - next[key] < 200) {
+      audio.service(id, min.map((v, i) => (v + max[i]) / 2));
+    }
+  }
+  cafe.state = next;
+  cafe.move(now);
   const broken = new Set(ws.broken);
   for (const b of S.world.brushEnts) {
     if (!b.breakable) continue;
@@ -1838,7 +1859,7 @@ function updateHud(now, dt) {
     }
   }
   if (aim) hud.aimName(playerName(aim), playerTeam(aim), playerTeam(aim) === S.team);
-  else hud.aimName(null);
+  else hud.useHint(!S.touch && S.alive && st && inGame() && useLabels[availableAction(st)]);
   if (S.touch) updateTouchHud();
 }
 
@@ -1903,6 +1924,7 @@ function frame(now) {
     if (keys.has('ArrowDown')) S.pitch = Math.min(89, S.pitch + pitchSpeed * dt);
   }
   if (S.connected && S.mapReady) {
+    S.cafe.move(serverNow());
     updateAimAssist(dt);
     S.acc += dt;
     let n = 0;
@@ -1919,7 +1941,7 @@ function frame(now) {
     updateCamera(now, alpha, dt);
     utility.update(serverNow(), camera, S.world);
     effects.update(dt);
-    S.worldRenderer.update(camera);
+    S.worldRenderer.update(camera, S.cafe, serverNow());
     if (S.connected) updateHud(now, dt);
 
     // view model

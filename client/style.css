@@ -179,6 +179,7 @@ html:not(.touch) .touch-only, html.touch .mouse-only { display: none !important;
 #progress .track { height: 10px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .3); border-radius: 5px; overflow: hidden; margin-top: 4px; }
 #progressBar { height: 100%; width: 0; background: var(--accent); }
 #aimName { position: absolute; left: 50%; top: calc(50% + 40px); transform: translateX(-50%); font-size: 14px; }
+#aimName.use { top: 66%; background: rgba(15, 13, 9, .74); color: #ffda84; padding: 4px 10px; border-radius: 3px; font-weight: 600; white-space: pre; }
 #spectate { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); font-size: 16px; color: #ddd; text-align: center; }
 
 #vitals { position: absolute; left: 18px; bottom: 16px; display: flex; gap: 18px; align-items: baseline; color: var(--hud); }

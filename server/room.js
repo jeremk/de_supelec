@@ -1,6 +1,7 @@
 // One game room: authoritative simulation of players, rounds, bomb and economy.
 
 import crypto from 'node:crypto';
+import { Cafeteria } from '../shared/cafeteria.js';
 import { World } from '../shared/collision.js';
 import {
   TICK_MS, SNAPSHOT_EVERY, BTN, RULES, WEAPONS, EQUIP, EQUIPMENT_FLAGS, TEAM, HITGROUP, HITGROUP_MULT, MAX_UNLAG_MS, WEAPON_INDEX, equipPrice,
@@ -28,6 +29,7 @@ export class Room {
     this.stroll = stroll; // no rounds: the warmup never ends
     this.hidden = hidden; // private: joined by link or code only, never listed
     this.world = new World(map);
+    this.cafe = new Cafeteria(this.world);
     this.players = new Map();
     this.nextId = 1;
     this.tick = 0;
@@ -257,6 +259,8 @@ export class Room {
 
   startRound() {
     this.round++;
+    this.cafe.state = {};
+    this.cafe.move(this.time);
     this.restoreBreakables();
     this.clearItems();
     this.bomb = { state: 'none' };
@@ -457,7 +461,12 @@ export class Room {
       inBombTarget: p.team === T && this.phase === PHASE.LIVE ? (o) => !!this.world.inBombTarget(o) : null,
       bomb: p.team === CT && this.bomb.state === 'planted' && this.phase === PHASE.LIVE ? this.bomb.pos : null,
     };
+    const usePressed = (cmd.buttons & BTN.USE) && !(p.sim.prevButtons & BTN.USE);
     const evs = simulateCmd(p.sim, cmd, ctx);
+    if (usePressed && !p.sim.defusing && !p.sim.plantStart && (this.phase === PHASE.LIVE || this.phase === PHASE.WARMUP)) {
+      const action = this.cafe.action(p.sim, cmd, this.time);
+      if (action && this.cafe.use(action, this.time, this.players)) this.worldVersion++;
+    }
     for (const ev of evs) {
       switch (ev.type) {
         case 'throw': this.grenades.launch(p, ev, cmd); break;
@@ -754,6 +763,7 @@ export class Room {
       }
     }
 
+    if (this.cafe.step(this.time, this.players)) this.worldVersion++;
     this.grenades.step();
     this.updatePhase();
     this.updateItems();
@@ -949,7 +959,7 @@ export class Room {
         if (!worldState) {
           const broken = this.world.brushEnts.filter((x) => x.broken).map((x) => x.index);
           const items = [...this.items.values()].map((it) => [it.id, it.item.id, r2(it.pos[0]), r2(it.pos[1]), r2(it.pos[2]), it.item.sil ? 1 : 0]);
-          worldState = { broken, items };
+          worldState = { broken, items, cafe: this.cafe.state };
         }
         priv.ws = worldState;
         p.lastWorldVersion = this.worldVersion;

@@ -243,6 +243,13 @@ export class Hud {
     this.el.aim.className = 't' + team;
   }
 
+  useHint(label) {
+    const el = this.el.aim, text = label ? '[E]  ' + label : '';
+    if (el.textContent === text) return;
+    el.textContent = text;
+    el.className = label ? 'use' : '';
+  }
+
   spectate(text) { this.el.spectate.textContent = text || ''; }
 
   badge(code) { this.el.badge.textContent = 'Partie ' + code; }

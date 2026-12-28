@@ -158,6 +158,23 @@ export class Audio {
     o.stop(t + dur + 0.05);
   }
 
+  service(id, pos) {
+    if (!this.ready() || Math.hypot(...pos.map((v, i) => v - this.listenerPos[i])) > 550) return;
+    const d = this.out(pos, 0.32);
+    if (id === 'door') {
+      this.noiseBurst(d, { dur: 0.59, attack: 0.13, freq: 570, freqEnd: 270, gain: 0.7 });
+      this.tone(d, { t0: 0.53, freq: 124, freqEnd: 49, dur: 0.13, gain: 0.35 });
+      return;
+    }
+    // Pump vibration, a rising splash as the cup fills, then two last drops.
+    if (id === 'espresso') this.tone(d, { type: 'triangle', freq: 93, freqEnd: 84, attack: 0.32, dur: 3, gain: 0.13 });
+    for (let i = 0; i < 29; i++) {
+      const t0 = 0.16 + i * 0.1, freq = 780 + 24 * i + Math.random() * 230;
+      this.noiseBurst(d, { t0, type: 'bandpass', dur: 0.32, attack: 0.08, freq, gain: 0.22 });
+      this.tone(d, { t0, freq, freqEnd: freq * 1.6, dur: 0.08, gain: i < 27 ? 0.026 : 0.06 });
+    }
+  }
+
   shot(weapon, pos, silenced = false) {
     if (!this.ready()) return;
     weapon = WEAPONS[weapon]?.profile || weapon;

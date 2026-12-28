@@ -2,6 +2,8 @@
 // grouped per material. Brush entities get their own meshes (breakable glass can disappear).
 
 import * as THREE from '/vendor/three.module.js';
+import { CafeView } from './cafeteria.js';
+import { cafeSheet } from '../objects/cafe-print.js';
 import { FACE_INTS, FACE_FLOATS } from '/shared/mapdata.js';
 import { generateTexture, isTransparentName, isLightName, isSky, baseTextureName, drawSupelecLogo, drawMural, drawPizza, LOGO_ASPECT } from './textures.js';
 import { Trees } from './trees.js';
@@ -13,7 +15,7 @@ import { hangLamps } from './lamps.js';
 import { furnish } from '../objects/index.js';
 import { Grass } from './grass.js';
 import { crown } from '/shared/trees.js';
-import { PHOTO, GRAIN, FURNITURE, photoMaterial, photosLoaded, showNextPhoto, loadPhoto } from './materials.js';
+import { PHOTO, GRAIN, FURNITURE, contactShadow, photoMaterial, photosLoaded, showNextPhoto, loadPhoto } from './materials.js';
 import { VERT, FRAG, SKY_VERT, SKY_FRAG, grainTexture } from './surface.js';
 import { ProbeField } from './probes.js';
 import { SunMap } from './sun.js';
@@ -495,7 +497,16 @@ export class WorldRenderer {
       if (m) return m;
       if (name === 'glow') m = new THREE.MeshBasicMaterial({ color: flat });
       else if (name === 'screen') m = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 0.75, 1.1) });
-      else if (name === 'palette') m = this.paletteMaterial();
+      else if (name === 'contact') m = contactShadow();
+      else if (name === 'cafe') {
+        const tex = new THREE.CanvasTexture(cafeSheet());
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = Math.min(8, this.maxAniso);
+        m = this.material({ name, tex }, 'opaque');
+        m.uniforms.minLight.value = 0.9; // labels and pastries under the cabinet lights
+      } else if (name === 'coolerGlass') {
+        m = this.material({ name, tex: materialOf('palette').uniforms.map.value }, { blend: 0.28 });
+      } else if (name === 'palette') m = this.paletteMaterial();
       else { const photo = FURNITURE[name], pm = photoMaterial(photo.id, Math.min(8, this.maxAniso)); m = this.material({ name, photo, tex: pm.color, relief: pm.relief, width: 1, height: 1 }, 'opaque'); }
       if (m.defines) m.defines.PROP = 1;
       materials.set(name, m);
@@ -529,6 +540,7 @@ export class WorldRenderer {
       }
       const obj = this.buildModel(ent.model, mode, ent.origin);
       if (ent.breakable) this.breakableMeshes.set(ent.index, obj);
+      if (ent.keys.targetname === 'cafe_service') this.cafeView = new CafeView(this.group, obj, ent, this.map.entities);
       this.group.add(obj);
     }
     this.addCeilingLights();
@@ -716,7 +728,8 @@ export class WorldRenderer {
     if (m) m.visible = !broken;
   }
 
-  update(camera) {
+  update(camera, cafe, now) {
+    this.cafeView?.update(camera, cafe, now);
     showNextPhoto();
     if (this.high) this.clouds?.update(this.renderer, performance.now() / 1000);
     if (photosLoaded() && !this.sun.on) { this.sun.on = true; this.trees.place(null); this.sun.render(this.renderer, this.group); } // the leaves have to be there

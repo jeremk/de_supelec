@@ -80,9 +80,23 @@ Object.assign(PHOTO, {
   flat_ceiling: { id: 'paint', size: 90, tint: [0.93, 0.93, 0.91], normal: 0.4, wear: 0.01 },
 });
 
+// A soft footprint on a horizontal surface. It goes underneath the glass
+// and is batched with the other contact shadows in this part of the map.
+export function contactShadow() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const c = canvas.getContext('2d'), g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(25, 12, 4, .94)');
+  g.addColorStop(0.52, 'rgba(25, 12, 4, .65)');
+  g.addColorStop(1, 'rgba(25, 12, 4, 0)');
+  c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+  return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false });
+}
+
 // What the objects use beside its plain colours.
 const cloth = (tint) => ({ id: 'weave', size: 26, tint, normal: 1, wear: 0.12, f0: 0.03 });
 export const FURNITURE = {
+  ash: { id: 'paleWood', size: 46, tint: [0.62, 0.74, 0.92], normal: 0.22, wear: 0.04, gloss: 1.04 },
   oak: { id: 'paleWood', size: 60, tint: [0.92, 0.8, 0.62], normal: 0.35, wear: 0.05, gloss: 1.05 },
   linen: cloth([0.92, 0.9, 0.86]), fabricBlue: cloth([0.075, 0.125, 0.26]), fabricRed: cloth([0.42, 0.05, 0.04]), fabricGreen: cloth([0.14, 0.24, 0.09]), fabricOchre: cloth([0.62, 0.34, 0.06]), fabricGrey: cloth([0.2, 0.2, 0.21]),
   rugRed: { ...cloth([0.36, 0.07, 0.05]), size: 40 }, rugBlue: { ...cloth([0.08, 0.13, 0.24]), size: 40 }, rugSand: { ...cloth([0.6, 0.48, 0.33]), size: 40 },

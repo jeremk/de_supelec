@@ -34,6 +34,37 @@ test('the library and the Janet theatre are open, from the blue hall and from th
   near(stroll(school, ...fromGallery.toReversed()), 237);
 });
 
+test('cafeteria: each display case has its own breakable glass and the service aisle stays open', () => {
+  const { world, map } = school;
+  const cases = map.entities.filter(e => e.kind === 'pastryCase');
+  assert.equal(cases.length, 2);
+  const broken = new Set();
+  for (const display of cases) {
+    const [x, y, z] = display.origin.split(' ').map(Number);
+    const from = [x, y + 40, z + 21], to = [x, y - 50, z + 21];
+    const hit = world.traceLine(from, to, broken);
+    const pane = world.brushEnts[hit.ent - 100000];
+    assert.ok(pane?.breakable && hit.normal[2] > 0);
+    broken.add(pane.index);
+    assert.equal(world.traceLine(from, to, broken).fraction, 1);
+  }
+  assert.equal(broken.size, 2);
+  near(stroll(school, [78, -456, 274], [482, -456, 274]), 237);
+  near(stroll(school, [402, -620, 274], [90, -620, 274]), 237);
+});
+
+test('cafeteria: no vaulting the counter, even with broken cases, but shots can pass over it', () => {
+  const world = new World(school.map);
+  for (const b of world.brushEnts) if (b.breakable) b.broken = true;
+  for (const x of [87, 199, 264, 357, 420]) {
+    const a = [x, -485, 316], b = [x, -620, 316];
+    assert.ok(world.playerTrace(a, b, 1).fraction < 1, 'jump at x=' + x);
+    assert.ok(world.playerTrace(b, a, 1).fraction < 1);
+    assert.equal(world.traceLine(a, b).fraction, 1);
+  }
+  assert.ok(world.playerTrace([505, -628, 274], [395, -628, 274], 0).fraction < 1);
+});
+
 test('behind the counter of the pizza stand, through the gap on its right', () => {
   const way = [[49, -1300, 274], [17, -1150, 274], [17, -1040, 274], [-60, -920, 274], [-250, -920, 274]];
   near(stroll(school, ...way), 237);
