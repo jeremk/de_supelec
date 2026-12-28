@@ -68,7 +68,8 @@ let throwStart = null,
 scene.add(studio, view.root, key, key.target, rim, new THREE.HemisphereLight(0xfffaea, 0x686050, 1.2));
 
 const query = new URLSearchParams(location.search);
-let current,
+const requested = query.get('arme');
+let current = ids.includes(requested) ? requested : 'm249',
   first = query.get('vue') === 'jeu',
   silenced = true;
 let yaw,
@@ -285,7 +286,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') step(-1);
 });
 await loadStudio();
-select(ids.includes(query.get('arme')) ? query.get('arme') : 'm249');
+// The user may have picked a different weapon while the pack was downloading.
+select(current);
 new ResizeObserver(draw).observe(canvas);
 function animate(ms) {
   const time = ms / 1000;
