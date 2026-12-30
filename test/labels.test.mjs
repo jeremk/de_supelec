@@ -24,6 +24,12 @@ test('a bubble hides neither the key one may press, nor another bubble', () => {
   assert.deepEqual(box('c'), aside, 'the one beside it stays above its head');
 });
 
+test('a « ? » does not start a line alone', () => {
+  assert.equal(typeset('Tu cherches le « vieux PC » ? Moi aussi !'), 'Tu cherches le «\u00a0vieux PC\u00a0»\u00a0? Moi aussi\u00a0!');
+  assert.equal(typeset('Oui. Non'), 'Oui. Non');
+  assert.equal(typeset(undefined), '');
+});
+
 test('a close speaker and one at the edge keep their names and roles in the picture', () => {
   const labels = new Labels({ clientWidth: 720, clientHeight: 360, append() {} });
   const camera = new PerspectiveCamera(60, 2, 1, 9000);
@@ -40,10 +46,4 @@ test('a close speaker and one at the edge keep their names and roles in the pict
   camera.updateMatrixWorld();
   labels.update(camera, 1);
   assert.ok(labels.all.get('a').on);
-});
-
-test('a « ? » does not start a line alone', () => {
-  assert.equal(typeset('Tu cherches le « vieux PC » ? Moi aussi !'), 'Tu cherches le «\u00a0vieux PC\u00a0»\u00a0? Moi aussi\u00a0!');
-  assert.equal(typeset('Oui. Non'), 'Oui. Non');
-  assert.equal(typeset(undefined), '');
 });
