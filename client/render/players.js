@@ -261,17 +261,27 @@ export class Person extends Bones {
     if (this.move) this.move.crossFadeTo(a, 0.3, false);
     this.move = a;
   }
-  // Something round under the left arm, against the ribs.
-  carry(thing) {
+  // Fit a costume in the pose at rest. The clip will then move it with its bone.
+  attach(bone, piece) {
+    this.bones ??= bonesOf(this.inner);
+    piece.scale.setScalar(this.inner.scale.x / SCALE);
+    this.root.add(piece);
+    this.bones[bone].attach(piece);
+    dressBody(piece);
+  }
+
+  // A ball under the left arm, or a smaller object in the right hand.
+  carry(thing, item = 'ball') {
     if (this.gun) return;
     // measured at rest, facing ahead
     const { root } = this, at = root.position.clone(), turn = root.quaternion.clone(), rest = bonesOf(cast.bodies.get(this.wears));
-    this.bones = bonesOf(this.inner);
+    this.bones ??= bonesOf(this.inner);
     for (const [name, bone] of Object.entries(this.bones)) { bone.position.copy(rest[name].position); bone.quaternion.copy(rest[name].quaternion); }
     root.position.set(0, 0, 0); root.quaternion.identity();
     this.measure();
     root.position.copy(at); root.quaternion.copy(turn);
     this.gun = thing; // what the hands go to
+    this.item = item;
     root.add(thing);
     dressBody(thing);
     this.update(0);
@@ -280,6 +290,15 @@ export class Person extends Bones {
   update(dt) {
     this.mixer.update(dt);
     if (!this.gun) return;
+    if (this.item !== 'ball') {
+      // Keep the glass upright and the keys hanging while the other arm gestures.
+      const pint = this.item === 'pint';
+      const offset = this.item === 'bouquet' ? v1.set(4, -4, -11) : v1.set(9, pint ? 3 : -6, pint ? -13 : -10);
+      this.placeOf(this.bones.Spine1, this.gun.position).add(offset);
+      for (const [bone, closed, open] of this.rest.R.fingers) bone.quaternion.copy(open).slerp(closed, pint ? 0.62 : 0.92);
+      this.hand('R', HAND.R, v1.set(pint ? 2 : 0.35, 0, pint ? -0.5 : 0.55), aimQ.identity());
+      return;
+    }
     this.placeOf(this.bones.Spine1, this.gun.position).add(v1.set(-10, 0.5, -1)); // it moves with the chest
     for (const [bone, closed, open] of this.rest.L.fingers) bone.quaternion.copy(open).slerp(closed, 0.35);
     this.hand('L', HAND.Lunder, v1.set(-3.4, -2.6, -1.6), aimQ.identity());
