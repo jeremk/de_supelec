@@ -3,12 +3,34 @@
 // position to the next. Only the nearest ones that can be seen are drawn, and those far away move at a lower rate.
 import * as THREE from '/vendor/three.module.js';
 import { ACTS, TALK_REACH } from '/shared/campus.js';
-import { Person, personReady, dressed } from './render/players.js';
+import { Person, peopleReady, personReady, dressed } from './render/players.js';
 import { accessory, costume } from './objects/accessories.js';
 
 const LATE = 160;      // ms behind the players: two positions are needed to move between them
 const GONE = 700;      // ms without news of them, when there are some of the others: they are out of range
 const DEG = Math.PI / 180;
+// Units from the eye, 5, 10 and 25 metres, from which a lighter body is enough. On a computer, where they are seen larger, twice that.
+const LIGHTER = [197, 394, 984];
+// In a crowd, a phone only gives the whole body to so many of the nearest, and the whole head to so many. One more keeps it.
+const WHOLE = [2, 10];
+const SPARE = 6;       // more than the room there is, for those already in sight when nearer ones arrive
+const BACK = 0.9;      // one takes the fuller body again a little nearer, not to go back and forth at the limit
+// Seconds during which somebody one should see is awaited in their own body, rather than seen in that of another. The second one is
+// for whoever comes to speak to the player.
+const PATIENT = 8, EXPECTED = 20;
+
+// How many people are drawn: as many as the pictures leave time for. A phone starts from few, and they come one by one.
+export class Room {
+  constructor(least, most) { Object.assign(this, { least, most, now: least, dt: 1 / 60, wait: 0 }); }
+
+  // dt: seconds since the last picture
+  picture(dt) {
+    this.dt += (Math.min(dt, 0.1) - this.dt) * 0.03; // over half a second or so
+    this.wait -= dt;
+    if (this.wait > 0) return;
+    if (this.dt > 1 / 52 && this.now > this.least) { this.now--; this.wait = 1; } else if (this.dt < 1 / 57 && this.now < this.most) { this.now++; this.wait = this.dt < 1 / 58 ? 0.5 : 2; }
+  }
+}
 
 // As in a French book: a « ? » never starts a line alone.
 export const typeset = (text) => String(text ?? '').replace(/ (?=[?!:;»])|(?<=«) /g, '\u00a0');
@@ -85,9 +107,10 @@ export class Labels {
 }
 
 export class PeopleView {
-  // most: bodies drawn at once. ball(): a football, for those who have one under the arm
-  constructor(scene, labels, most, far, ball) {
-    Object.assign(this, { scene, labels, most, far, ball });
+  // room: how many bodies are drawn at once. far: units, nobody is drawn beyond. phone: a small screen. ball(): a football, for
+  // those who have one under the arm
+  constructor(scene, labels, { room, far, phone = false, ball }) {
+    Object.assign(this, { scene, labels, room, far, ball, phone, expected: null, lighter: LIGHTER.map((d) => d * (phone ? 1 : 2)) });
     this.all = new Map();
     this.frustum = new THREE.Frustum(); this.m = new THREE.Matrix4(); this.sphere = new THREE.Sphere(new THREE.Vector3(), 46); this.box = new THREE.Box3();
     this.frame = 0;
@@ -98,7 +121,7 @@ export class PeopleView {
   setRoster(list) {
     this.clear();
     for (const [id, model, name, role, item, costume] of list) {
-      this.all.set(id, { id, model, name, role, item, costume, news: [], body: null, pos: null, yaw: 0, seen: true, wait: 0 });
+      this.all.set(id, { id, model, name, role, item, costume, news: [], body: null, pos: null, yaw: 0, seen: true, wait: 0, level: -1 });
     }
   }
 
@@ -133,12 +156,15 @@ export class PeopleView {
     this.labels.set('p' + id, 'speech', p.name, text, (v) => p.shown && p.seen && !!v.set(p.pos[0], p.pos[2] + (ACTS[p.act] === 'sit' ? 58 : 80), -p.pos[1]), performance.now() + duration, p.role);
   }
 
+  // Who has this number, once there is something to draw them with.
+  known(id) { const p = this.all.get(id); return p && (p.body || personReady(p.model, true)) ? p : null; }
+
   // Whom a player at origin, looking towards yaw, would speak to.
   nearest(origin, yaw, time) {
     let best = null, least = Infinity;
     const x = Math.cos(yaw * DEG), y = Math.sin(yaw * DEG);
     for (const p of this.all.values()) {
-      if (!p.pos || ACTS[p.act] === 'run' || Math.abs(p.pos[2] + 36 - origin[2]) > 60) continue;
+      if (!p.pos || !p.body || ACTS[p.act] === 'run' || Math.abs(p.pos[2] + 36 - origin[2]) > 60) continue;
       const dx = p.pos[0] - origin[0], dy = p.pos[1] - origin[1], d = Math.hypot(dx, dy);
       const ahead = (x * dx + y * dy) / (d || 1);
       if (d >= TALK_REACH || (ahead < 0.35 && d > 45)) continue;
@@ -154,6 +180,7 @@ export class PeopleView {
     const t = time - LATE, eye = [camera.position.x, -camera.position.z, camera.position.y];
     this.frustum.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const near = [], cut = t - this.latest > 250; // without news of anybody, nobody walks on the spot
+    this.room.picture(dt);
     for (const p of this.all.values()) {
       const { news } = p, last = news.at(-1);
       if (!last || this.latest - last.time > GONE) { p.pos = null; this.hide(p); continue; }
@@ -168,9 +195,10 @@ export class PeopleView {
     near.sort((a, b) => a.d - b.d);
     this.frame++;
     this.behind = [];
-    let built = false;
-    near.forEach((p, rank) => {
-      if (rank >= this.most) { this.hide(p); return; }
+    let built = false, drawn = 0;
+    const guest = this.all.get(this.expected), open = peopleReady();
+    if (guest && !guest.body) personReady(guest.model, true); // the first one to ask for
+    for (const p of near) {
       this.sphere.center.set(p.pos[0], p.pos[2] + 36, -p.pos[1]);
       // behind a wall? looked at now and then
       p.wait -= dt;
@@ -179,14 +207,26 @@ export class PeopleView {
         const to = (h, s) => world.traceLine(eye, [p.pos[0] + s * (p.pos[1] - eye[1]) / p.d * 14, p.pos[1] - s * (p.pos[0] - eye[0]) / p.d * 14, p.pos[2] + h]).fraction > 0.995;
         p.seen = p.d < 160 || to(62, 0) || to(40, 1) || to(40, -1);
       }
-      const behind = mirror?.inMirror(this.sphere.getBoundingBox(this.box)), inView = p.seen && this.frustum.intersectsSphere(this.sphere);
-      const ready = p.body || (p.seen || behind) && personReady(p.model); // asks for their clothes before they come into view
-      if (!inView && !behind) { this.hide(p); return; }
-      if (p.body?.standIn && !built && dressed(p.model)) { this.scene.remove(p.body.root); p.body = null; }
+      const behind = !!mirror?.inMirror(this.sphere.getBoundingBox(this.box)), inView = p.seen && this.frustum.intersectsSphere(this.sphere);
+      // asks for their body and their clothes before they come into view. There is no hurry for those the phone cannot draw yet
+      const soon = inView && drawn < this.room.now;
+      if (open && (soon || behind)) p.waited = (p.waited ?? 0) + dt;
+      const ready = p.body || (p.seen || behind) && personReady(p.model, !(p.waited >= (p === guest ? EXPECTED : PATIENT)), soon || behind, p.id);
+      if (p.body?.standIn) personReady(p.model, false, soon);
+      if (!inView && !behind) {
+        this.hide(p);
+        if (p.body?.standIn && dressed(p.model)) this.undress(p); // themselves, by the time one looks back
+        continue;
+      }
+      // full: those one already sees stay, nobody vanishes under one's eyes, even when the pictures have become slow. The others wait
+      if (drawn >= (p.shown ? this.room.most + SPARE : this.room.now)) { this.hide(p); continue; }
+      const rank = drawn++;
+      if (p.body?.standIn && !built && dressed(p.model) && (!p.shown || p.d > this.lighter.at(-1))) this.undress(p); // never under one's eyes
       if (!p.body) {
-        if (built || !ready) return; // one at a time: a new body takes a few ms
+        if (built || !ready) continue; // one at a time: a new body takes a few ms
         built = true;
         p.body = new Person(p.model, p.id);
+        p.level = -1; // not chosen yet
         if (p.costume) costume(p.body, p.costume);
         if (p.ball) p.body.carry(this.ball());
         else if (p.item) p.body.carry(accessory(p.item), p.item);
@@ -200,11 +240,16 @@ export class PeopleView {
       p.body.root.position.set(p.pos[0], p.pos[2], -p.pos[1]);
       p.body.root.rotation.y = (p.yaw - 90) * DEG;
       p.body.do(ACTS[p.act], p.speed);
+      let level = this.lighter.filter((d, i) => p.d > d * (p.level > i ? BACK : 1)).length;
+      if (this.phone) WHOLE.forEach((most, i) => { if (rank >= most + (p.level >= 0 && p.level <= i ? 1 : 0)) level = Math.max(level, i + 1); });
+      if (rank >= this.room.most) level = this.lighter.length;
+      if (level !== p.level) p.body.detail(p.level = level);
       p.late = (p.late || 0) + dt;
-      const every = p.d < 700 ? 1 : p.d < 1500 ? 2 : 4;
+      const every = rank >= this.room.now ? 4 : [1, 1, 2, 4][level];
       if ((this.frame + p.id) % every === 0) { p.body.update(p.late); p.late = 0; }
-    });
+    }
   }
 
   hide(p) { p.shown = false; if (p.body) p.body.root.visible = false; }
+  undress(p) { this.scene.remove(p.body.root); p.body = null; }
 }

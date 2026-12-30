@@ -43,10 +43,10 @@ async function fastServer() {
 }
 
 // Another phone, in real time, on a network that can fail. play(phone, network, server)
-async function onABadNetwork(first, query, play, start = () => startServer({ seed: null })) {
+async function onABadNetwork(first, query, play, start = () => startServer({ seed: null }), options = {}) {
   const server = await start(), network = await wire(server.url);
   try {
-    const phone = await Phone.open(first.context.browser(), { ...server, url: network.url }, { query });
+    const phone = await Phone.open(first.context.browser(), { ...server, url: network.url }, { query, ...options });
     await play(phone, network, server);
     // what Chrome says of a network that fails is not a mistake of the page
     first.problems.push(...phone.problems.filter((p) => !/WebSocket connection to|ERR_(CONNECTION|EMPTY|NETWORK|SOCKET)/.test(p)), ...server.said);
@@ -114,6 +114,48 @@ const hiddenByCut = (phone, ...what) => phone.page.evaluate((what) => {
 }, what);
 
 export const SCENARIOS = {
+  // Twenty-four people in the cafeteria, all in sight: what a phone draws then, and whether they are all there.
+  async crowd(phone, { shot, note, tell }) {
+    await phone.enter();
+    await phone.settle();
+    await phone.page.evaluate(() => { window.__S.firstPerson = true; });
+    await phone.stand([780, -420, 237], 195, 0);
+    // places in sight, far enough from one another, the nearest first: whoever is around goes there
+    const stand = (from, to, most) => phone.page.evaluate(([from, to, most]) => {
+      const S = window.__S, eye = [S.camera.position.x, -S.camera.position.z, S.camera.position.y], spots = [], clear = (a, b) => S.world.traceLine(a, b).fraction > 0.995;
+      for (let d = from; d < to && spots.length < most; d += 36) for (let a = -34; a <= 34 && spots.length < most; a += Math.max(3, 2900 / d)) {
+        const w = (S.yaw + a) * Math.PI / 180, x = eye[0] + Math.cos(w) * d, y = eye[1] + Math.sin(w) * d;
+        if (clear(eye, [x, y, 299]) && clear(eye, [x, y, 255]) && !clear([x, y, 250], [x, y, 230]) && spots.every((p) => Math.hypot(p[0] - x, p[1] - y) > 44)) spots.push([x, y, Math.round(d)]);
+      }
+      const { people } = S, ids = [...people.all.keys()].slice(0, spots.length);
+      people.told ??= people.news;
+      people.news = (time) => people.told.call(people, time, ids.map((id, i) => [id, spots[i][0], spots[i][1], 237, (S.yaw + 180 + i * 47) % 360, i % 3 ? 0 : 1, i % 3 ? 0 : 60]));
+      return spots.map((p) => p[2]);
+    }, [from, to, most]);
+    const drawn = () => phone.page.evaluate(() => [...window.__S.people.all.values()].filter((p) => p.shown).map((p) => p.level));
+    const many = await stand(110, 1500, 24);
+    assert.equal(many.length, 24, 'the cafeteria has room for them');
+    await phone.unhurried(16); // as they come: one more every half second, as long as the phone follows
+    const levels = await drawn();
+    assert.equal(levels.length, 24, 'all of them');
+    // each in their own body, not in that of somebody else who was already there
+    const who = await phone.page.evaluate(() => [...window.__S.people.all.values()].filter((p) => p.shown).map((p) => [p.model, p.body.standIn ? 'stand-in' : p.body.wears]));
+    assert.deepEqual(who.filter(([model, wears]) => model !== wears), [], 'their own bodies have come');
+    assert.ok(new Set(who.map(([model]) => model)).size >= 16, 'not the same faces again and again');
+    await phone.frames(1, 16, { drawn: true });
+    await shot('crowd');
+    const most = await phone.hide();
+    for (const [k, v] of Object.entries(most)) tell(k, v);
+    note(`${[0, 1, 2].map((l) => levels.filter((x) => x === l).length).join(' + ')} people, whole and lighter: ${most.draws} draws, ${most.triangles} triangles`);
+    // a phone that no longer follows: nobody in sight goes away, and once one has looked elsewhere, fewer are drawn
+    await phone.page.evaluate(() => { const { room } = window.__S.people; room.picture = () => { room.now = room.least; }; });
+    await phone.seconds(1);
+    assert.ok((await drawn()).length >= 15, 'nobody vanishes, but for the furthest');
+    await phone.page.evaluate(() => { window.__S.yaw = (window.__S.yaw + 180) % 360; }); await phone.seconds(1);
+    await phone.page.evaluate(() => { window.__S.yaw = (window.__S.yaw + 180) % 360; }); await phone.seconds(3);
+    assert.equal((await drawn()).length, 9);
+  },
+
   // The first minute: in, up the steps, through the hall, a word with somebody, the menus.
   async arrival(phone, { shot }) {
     await phone.enter('Camille');
@@ -133,11 +175,18 @@ export const SCENARIOS = {
     assert.ok((await phone.at())[2] > 280, 'one jumps');
     await phone.up(3); await phone.seconds(1);
 
-    const people = (await phone.ask()).people, someone = people.findIndex((p) => p.name.startsWith('Prof') || p.act === 'sit'), [px, py, pz] = people[someone].at;
-    for (const [dx, dy] of [[50, 0], [-50, 0], [0, 50], [0, -50]]) {
-      await phone.stand([px + dx, py + dy, pz + 1], angle([dx, dy], [0, 0]));
-      if ((await text(phone, '.t-action').catch(() => '')).startsWith('Parler')) break;
+    // the button keeps its last words when it is hidden: seen as well as read
+    const speaks = async () => await phone.visible('.t-action') && (await text(phone, '.t-action')).startsWith('Parler');
+    // whoever gets up as one arrives is let go, for somebody else
+    for (let i = 0, found = false; i < 5 && !found; i++) {
+      const [px, py, pz] = (await phone.ask()).people.filter((p) => p.name.startsWith('Prof') || p.act === 'sit')[i].at;
+      for (const [dx, dy] of [[50, 0], [-50, 0], [0, 50], [0, -50]]) {
+        await phone.stand([px + dx, py + dy, pz + 1], angle([dx, dy], [0, 0]));
+        await phone.frames(8); // the news of those who are here now
+        if (found = await speaks()) break;
+      }
     }
+    assert.ok(await speaks(), 'nobody to talk to');
     assert.match(await text(phone, '.t-action'), /^Parler/);
     await phone.tap('.t-action');
     await phone.until(() => [...document.querySelectorAll('#labels *')].some((e) => e.className.includes('speech') && e.textContent.length > 8), { seconds: 10 });
@@ -171,6 +220,45 @@ export const SCENARIOS = {
     come();
     await phone.until(() => [...window.__S.bodies.values()].some((b) => b.soldier && b.visible), { seconds: 30 });
     gone();
+  },
+
+  // A newcomer on a slow 4G: whoever comes to meet them is themselves from the first to the last picture, and so is everybody.
+  async 'slow-arrival'(first, { shot, note }) {
+    await onABadNetwork(first, '', async (phone) => {
+      await phone.cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: 5e6 / 8, uploadThroughput: 2e6 / 8 });
+      await phone.enter('Camille');
+      await phone.page.evaluate(async () => {
+        const { outfit } = await import('/client/render/looks.js'), S = window.__S, { people } = S, update = people.update, seen = window.__seen = { wrong: [], met: new Set(), guide: 0 };
+        people.update = function (...a) {
+          const before = [...this.all.values()].filter((p) => p.shown).map((p) => [p, p.body]);
+          update.apply(this, a);
+          for (const [p, body] of before) {
+            if (p.shown && p.body !== body && p.d < 984) seen.wrong.push(`${p.id} became ${p.body.wears} at ${Math.round(p.d)}`);
+            this.sphere.center.set(p.pos?.[0] ?? 0, (p.pos?.[2] ?? 0) + 36, -(p.pos?.[1] ?? 0));
+            if (!p.shown && p.pos && p.seen && this.frustum.intersectsSphere(this.sphere)) seen.wrong.push(`${p.id} vanished at ${Math.round(p.d)}`);
+          }
+          for (const p of this.all.values()) if (p.shown && !seen.met.has(p.id)) {
+            seen.met.add(p.id);
+            const was = [0.1, 0.1, 0.1], theirs = outfit(p.id, p.body.wears, was).some(Boolean), coloured = /^other colours/.test(p.body.mesh.material.customProgramCacheKey());
+            if (theirs && !coloured && !/^(cesal|cuisine)$/.test(p.body.wears)) seen.wrong.push(`${p.id} has no colours`);
+          }
+          const guide = this.all.get(S.guide.who), hint = document.getElementById('guideHint');
+          this.sphere.center.set(guide?.pos?.[0] ?? 0, (guide?.pos?.[2] ?? 0) + 36, -(guide?.pos?.[1] ?? 0));
+          const missing = guide?.pos && guide.seen && !guide.shown && this.frustum.intersectsSphere(this.sphere);
+          seen.missing = missing && !hint.classList.contains('hidden') && /Réponds|Va voir/.test(hint.textContent) ? (seen.missing ?? 0) + 1 : 0;
+          if (seen.missing > 10) seen.wrong.push('one is told of a guide who is not there');
+          if (guide?.shown) { seen.guide++; if (guide.body.standIn) seen.wrong.push('the guide is not themselves'); }
+        };
+      });
+      await phone.until(() => window.__S.guide.lesson?.stage === 'meet', { seconds: 30 });
+      await sleep(1000);
+      await shot('slow-arrival', phone);
+      await sleep(15000);
+      const { wrong, met, guide } = await phone.page.evaluate(() => ({ ...window.__seen, met: window.__seen.met.size }));
+      assert.deepEqual([...new Set(wrong)], []);
+      assert.ok(guide > 60 && met > 3, `the guide in ${guide} pictures, ${met} people in all`);
+      note(`${met} people met`);
+    }, undefined, { newcomer: true });
   },
 
   // A door is opened with the yellow button, and walked through.

@@ -38,6 +38,7 @@ test('one gesture at a time, only when it is of use, and gone once made', () => 
   assert.deepEqual(live(l, 3, { speed: 190 }), ['walk', null, 'look'], 'well done for a moment, then the next one');
   assert.ok(l.made.has('walk') && !l.made.has('look'));
   l.stage = 'meet';
+  assert.equal(live(l, 2, { away: null }).at(-1), 'look', 'nobody to go to as long as one cannot see them');
   assert.deepEqual(live(l, 2, { away: 60, action: 'talk' }).at(-1), 'talk', 'somebody speaks to them: first things first');
   l.stage = 'lead';
   assert.equal(live(l, 3, { away: 100 }).at(-1), 'look');
@@ -83,8 +84,8 @@ test('coming back elsewhere, or north again, is neither a walk nor a look around
 
 test('everybody sees the ball under the arm of a guide, and their hands empty afterwards', async () => {
   globalThis.Path2D ??= class {};
-  const { Scene, Group } = await import('../vendor/three.module.js'), { PeopleView } = await import('../client/people.js');
-  const scene = new Scene(), people = new PeopleView(scene, null, 8, 3000, () => 'ball'), held = [], body = { root: new Group(), carry(thing) { held.push(thing); } };
+  const { Scene, Group } = await import('../vendor/three.module.js'), { PeopleView, Room } = await import('../client/people.js');
+  const scene = new Scene(), people = new PeopleView(scene, null, { room: new Room(8, 8), far: 3000, ball: () => 'ball' }), held = [], body = { root: new Group(), carry(thing) { held.push(thing); } };
   people.setRoster([[1, 'eleve1', 'Zoé'], [2, 'eleve2', 'Marc']]);
   for (const p of people.all.values()) p.body = body;
   scene.add(body.root);

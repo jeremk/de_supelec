@@ -174,8 +174,7 @@ export function accessory(item) {
 // Hide the original hoodie, ponytail and shorts under the gown. Only the index
 // changes, leaving the shared student mesh and the animation weights intact.
 const underGown = new WeakMap();
-function tailor(mesh) {
-  const g = mesh.geometry;
+function tailor(g) {
   if (!underGown.has(g)) {
     const { position, uv } = g.attributes;
     // The model is in centimetres, with the head in the top right of the atlas.
@@ -188,14 +187,16 @@ function tailor(mesh) {
     for (let i = 0; i < index.length; i += 3) {
       if (keep(index[i]) || keep(index[i + 1]) || keep(index[i + 2])) visible.push(index[i], index[i + 1], index[i + 2]);
     }
-    underGown.set(g, g.clone().setIndex(visible));
+    const cut = new THREE.BufferGeometry();
+    cut.attributes = g.attributes;
+    underGown.set(g, cut.setIndex(visible));
   }
-  mesh.geometry = underGown.get(g);
+  return underGown.get(g);
 }
 
 export function costume(body, name) {
   const knight = name === 'knight';
-  if (!knight && body.wears === 'etudiante') body.inner.traverse((o) => { if (o.isSkinnedMesh) tailor(o); });
+  if (!knight && body.wears === 'etudiante') body.levels = body.levels.map(tailor);
   body.attach('Head', piece(name, (add) => curls(add, !knight)));
   body.attach('Spine1', knight ? piece('armour', armour, true) : piece('bodice', bodice));
   body.attach('Pelvis', knight ? piece('cape', cape) : piece('skirt', skirt));
